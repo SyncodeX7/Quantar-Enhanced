@@ -20,6 +20,7 @@ mod gate;
 mod gates;
 mod loader;
 mod ops;
+mod jit;
 mod qasm;
 mod ibm;
 mod optimize;
@@ -738,6 +739,7 @@ fn quantar_kernels(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ibm_job_results, m)?)?;
     m.add_function(wrap_pyfunction!(ibm_list_backends, m)?)?;
     m.add_function(wrap_pyfunction!(ibm_parse_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(jit_smallest_factor, m)?)?;
     Ok(())
 }
 
@@ -862,6 +864,11 @@ fn ibm_parse_counts(results_json: &str, shots: u32) -> PyResult<Vec<(String, u32
     let value: serde_json::Value =
         serde_json::from_str(results_json).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
     Ok(ibm::parse_counts(&value, shots))
+}
+
+#[pyfunction]
+fn jit_smallest_factor(n: i64) -> PyResult<Option<i64>> {
+    Ok(jit::jit_smallest_factor(n))
 }
 
 #[pyfunction]

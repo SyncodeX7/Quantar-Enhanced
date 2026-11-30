@@ -15,11 +15,17 @@ use pyo3::types::{PyAny, PyDict, PyTuple};
 
 use crate::loader::LoadedModule;
 use crate::ops::{BinOpKind, CompareOpKind, Name, Op, Operand, UnaryOpKind};
+use crate::jit;
 use crate::value::{
     CodeObject, DictKey, FunctionValue, IterValue, MethodValue, RangeValue, SliceValue, Value,
 };
 
 type Globals = Rc<RefCell<HashMap<Name, Value>>>;
+type JitCache = std::collections::HashMap<*const CodeObject, Option<Rc<jit::JittedInt>>>;
+
+thread_local! {
+    static JIT_CACHE: RefCell<JitCache> = RefCell::new(JitCache::new());
+}
 
 struct Frame {
     code: Rc<CodeObject>,
@@ -1220,6 +1226,11 @@ impl<'py> Vm<'py> {
         args: Vec<Value>,
         mut kwargs: Vec<(Name, Value)>,
     ) -> PyResult<Value> {
+        if kwargs.is_empty() {
+            if let Some(result) = self.try_jit_call(&function, &args)? {
+                return Ok(result);
+            }
+        }
         let params = &function.code.params;
         if args.len() > params.len() {
             return Err(type_error(format!(
@@ -1280,6 +1291,46 @@ impl<'py> Vm<'py> {
             handlers: Vec::new(),
         };
         self.execute_frame(&mut frame)
+    }
+
+    fn try_jit_call(
+        &mut self,
+        function: &Rc<FunctionValue>,
+        args: &[Value],
+    ) -> PyResult<Option<Value>> {
+        if !function.defaults.is_empty() || args.len() != function.code.params.len() {
+            return Ok(None);
+        }
+        let mut int_args = Vec::with_capacity(args.len());
+        for value in args {
+            match value.as_int() {
+                Some(value) => int_args.push(value),
+                None => return Ok(None),
+            }
+        }
+        let key = Rc::as_ptr(&function.code);
+        let cached = JIT_CACHE.with(|cache| cache.borrow().get(&key).cloned());
+        let entry = match cached {
+            Some(entry) => entry,
+            None => {
+                let built = jit::compile_int_fn(
+                    &function.code.name,
+                    function.code.params.len(),
+                    function.code.local_names.len(),
+                    &owned_instructions(&function.code),
+                    &self.constants,
+                )
+                .map(Rc::new);
+                JIT_CACHE.with(|cache| {
+                    cache.borrow_mut().insert(key, built.clone());
+                });
+                built
+            }
+        };
+        match entry {
+            Some(jitted) => Ok(Some(Value::Int(jitted.call(&int_args)))),
+            None => Ok(None),
+        }
     }
 
     fn call_method(
@@ -3153,6 +3204,10 @@ fn fast_register_operand(
             .and_then(Value::as_int)
             .map(|value| FastRegOperand::Constant(i128::from(value))),
     }
+}
+
+fn owned_instructions(code: &CodeObject) -> Vec<crate::ops::Instruction> {
+    code.instructions.iter().map(|rc| (**rc).clone()).collect()
 }
 
 fn builtin_value(name: &str) -> Option<Value> {
