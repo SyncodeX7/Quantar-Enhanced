@@ -18,8 +18,12 @@
 mod api;
 mod gate;
 mod gates;
+mod loader;
+mod ops;
 mod physics;
 mod seed;
+mod value;
+mod vm;
 
 use gate::Gate;
 use num_complex::Complex64;

@@ -683,10 +683,12 @@ fn qft_impl(
 }
 
 fn sample_impl(
-    py: Python<'_>, slf: PyRefMut<'_, QuantumComputer>, circuit_func: &Bound<'_, PyAny>,
-    num_samples: isize, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Py<PyDict>> 
-    
-    {
+    py: Python<'_>,
+    slf: PyRefMut<'_, QuantumComputer>,
+    circuit_func: &Bound<'_, PyAny>,
+    num_samples: isize,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyDict>> {
     if num_samples <= 0 {
         return Err(PyValueError::new_err(
             "Number of samples must be a positive integer.",
