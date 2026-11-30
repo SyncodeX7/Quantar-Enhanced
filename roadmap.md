@@ -1,5 +1,9 @@
 # Quantar roadmap
 
+> **AI-assisted docs.** Parts of this roadmap were drafted or edited with AI
+> assistance. The project creator reviews and maintains the final text; see
+> [the AI notice](website/docs/ai-notice.md).
+
 This is the working plan for Quantar after the `1.2.1` release. It is intentionally
 practical: each item describes what should change, why it matters, and roughly how
 large it is.
@@ -70,7 +74,6 @@ large it is.
 
 - **Shipped**
 - `.qtr` modules are importable through a custom meta-path finder.
-- Operators are preloaded before parsing.
 - Runner sets `__file__`/`__package__`, adds the source directory to `sys.path`,
   and injects runtime imports after `__future__` imports.
 
@@ -99,7 +102,7 @@ large it is.
   `laplacian()`, `momentum()`, `angular_momentum()`, `Dual.jacobian()`/
   `value_and_gradient()`, `SpaceMetric.volume_element()`, and `Trajectory`
   series methods.
-- Version in the source tree is `1.2.3`, tagged `v1.2.3`.
+- Version in the source tree is `1.3.1`; latest published release on PyPI is `1.3.1`.
 
 ---
 
@@ -224,6 +227,40 @@ Theme: **make it faster, safer, reproducible, and available everywhere**.
 
 ---
 
+## Planned workstreams (1.4.0+)
+
+These are the next product-level workstreams. They supersede the looser idea
+entries where noted and keep Quantar's source syntax Python plus the small
+binary/unary and built-in gate operator overlay.
+
+1. **Noise models** — depolarizing, bit-flip, phase-flip, amplitude damping, and
+   readout error, applied at gate, shot, and measurement boundaries. Include
+   parity tests across the Python and Rust backends.
+2. **Measurement-first workflows** — named classical registers, repeated shots,
+   result histograms, and conditional sampling so circuits can branch on
+   measured results without adding new syntax.
+3. **QASM interop** — import and export OpenQASM 2 and 3 with validation and
+   round-trip tests. Keep the existing exporter and add explicit conversion
+   boundaries for unsupported constructs.
+4. **Better `qtr check`** — stricter type diagnostics, unused-variable warnings,
+   and invalid gate arity/control checks, while keeping cargo-style output and
+   non-executing analysis.
+5. **Debug tooling** — state-vector inspection, breakpoints, and step-through
+   execution in the LSP and VS Code extension. Builds on the bytecode/runtime
+   boundary described below.
+6. **Symbolic/parameterized gates** — expose angles and parameters cleanly
+   through ordinary Python functions, with predictable binding and validation.
+7. **Backend adapters** — first-class plugins for PennyLane/Qiskit-style
+   backends without changing Quantar syntax or forcing a single execution model.
+8. **Reproducibility tools** — seed snapshots, run manifests, result hashing,
+   and experiment configs so a result can be traced back to its exact inputs.
+9. **Result types** — structured shot/result objects with helpers for counts,
+   expectation values, and plotting.
+10. **Project tooling** — `qtr test`, `qtr fmt`, `qtr doctor`, and better scaffold
+    templates.
+
+---
+
 ## Later: 1.4.0+
 
 Theme: **language and tooling maturity**.
@@ -248,8 +285,8 @@ Theme: **language and tooling maturity**.
 ### LSP improvements
 
 - **Later (`1.4.0+`)**
-- Completions for gates, operators, and imported `.qtr` symbols.
-- Hover documentation for operators and gates.
+- Completions for gates and imported `.qtr` symbols.
+- Hover documentation for gates.
 - Go-to-definition across `.qtr` and `.py` modules.
 - Diagnostics for invalid gate arity/control combinations.
 - Why: the current LSP is a good base, but still basic.
@@ -273,10 +310,9 @@ roadmap.
 - GPU state-vector backend.
 - Distributed state vectors.
 - Tensor-network backend.
-- Noise models and density-matrix simulation.
+- Density-matrix simulation beyond the planned noise models.
 - Automatic differentiation through circuits.
 - Circuit optimization passes.
-- QASM 3 import/export conformance suite.
 - Persistent compiled `.qtr` cache format.
 
 ---

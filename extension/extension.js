@@ -103,6 +103,9 @@ async function pythonMirrorFor(document) {
             await entry.sync;
             return entry;
         }
+        // The server returns an operator-aware Python mirror with
+        // position-preserving placeholders, so mirror locations map back to
+        // the original document.
         const converted = await client.sendRequest("quantar/convertDocument", {
             source: originalSource,
         });

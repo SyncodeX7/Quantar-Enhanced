@@ -2,6 +2,8 @@
 
 The server deliberately reuses the real tokenizer and parser so editor
 highlighting and diagnostics cannot drift from the language implementation.
+Editor features cover binary/unary operators and built-in symbolic gates;
+bracket patterns and other operator kinds are handled by the language core.
 """
 
 from __future__ import annotations
@@ -22,9 +24,8 @@ from pygls.lsp.server import LanguageServer
 from lang_systems import __version__
 from lang_systems.ast_builder import parse_ast, python_compatible_source
 from lang_systems.operators import (
-    BUILTIN_OPERATOR_KINDS,
-    get_known_operator_kind,
     get_operator,
+    get_operator_syntax_kind,
     list_known_operators,
     load_operators,
 )
@@ -37,6 +38,10 @@ LEGEND = types.SemanticTokensLegend(
     token_modifiers=[],
 )
 
+# Editor features cover binary/unary operators and built-in symbolic gates.
+# Bracket patterns and other operator kinds are left to the language core.
+SUPPORTED_OPERATOR_KINDS = frozenset({"binary", "unary_pre", "unary_post"})
+
 logger = logging.getLogger(__name__)
 
 server = LanguageServer("quantar-lsp", __version__)
@@ -44,7 +49,7 @@ server = LanguageServer("quantar-lsp", __version__)
 
 @server.feature("quantar/convertDocument")
 def convert_document(_ls: LanguageServer, params) -> str:
-    """Return Python-compatible text for Pylance's analysis of a .qtr file.
+    """Return an operator-aware Python mirror for Pylance's analysis of a .qtr file.
 
     Custom request parameters arrive either as a dict (tests) or as an
     ``Object`` namedtuple (pygls). The response is a plain string so it is
@@ -59,37 +64,34 @@ def convert_document(_ls: LanguageServer, params) -> str:
     return python_compatible_source(source)
 
 _OPERATOR_USAGE = {
-    "nullary": "{name}",
     "unary_pre": "{name}operand",
     "unary_post": "operand{name}",
     "binary": "left {name} right",
-    "ternary": "condition ? when_true : when_false",
-    "matrix": "{name}",
-    "callable": "{name}(...)",
 }
 
 
+def _supported_operators() -> dict[str, str]:
+    """Return binary/unary operators, including built-in symbolic gates."""
+    # Bracket patterns contain ``{}`` operand slots; editor features skip them.
+    return {
+        name: kind
+        for name in list_known_operators()
+        if (kind := get_operator_syntax_kind(name)) in SUPPORTED_OPERATOR_KINDS
+        and "{}" not in name
+    }
+
+
 def operator_help(name: str) -> str | None:
-    function, implementation_kind = get_operator(name)
-    syntax_kind = BUILTIN_OPERATOR_KINDS.get(name)
-    if function is None and syntax_kind is None:
+    kind = _supported_operators().get(name)
+    if kind is None:
         return None
 
-    kind = syntax_kind or implementation_kind or "callable"
-    usage = _OPERATOR_USAGE.get(kind, "{name}").format(name=name)
+    function, _implementation_kind = get_operator(name)
+    usage = _OPERATOR_USAGE[kind].format(name=name)
     block = f"```quantar\n{usage}  # {kind} operator\n```"
 
     doc = inspect.getdoc(function) if function is not None else None
-    if doc:
-        return f"{block}\n\n{doc}"
-
-    if function is not None and kind in {"callable", "nullary"}:
-        try:
-            signature = str(inspect.signature(function))
-        except (TypeError, ValueError):
-            signature = "(...)"
-        return f"{block}\n\nRuntime implementation: `{name}{signature}`"
-    return block
+    return f"{block}\n\n{doc}" if doc else block
 
 @server.feature(types.TEXT_DOCUMENT_HOVER)
 def _hover(ls: LanguageServer, params: types.HoverParams):
@@ -130,10 +132,7 @@ def _hover(ls: LanguageServer, params: types.HoverParams):
     name = hovered.string
     markdown = operator_help(name)
     if markdown is None:
-        kind = get_known_operator_kind(name)
-        if kind is None:
-            return None
-        markdown = f"```quantar\n{name}  # {kind} operator\n```\n\nBuilt-in Quantar operator."
+        return None
 
     return types.Hover(
         contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=markdown),
@@ -230,7 +229,7 @@ def _find_incomplete_operators(document) -> list[types.Diagnostic]:
     try:
         _load_default_operators()
         _load_configured_operators()
-        operators = list_known_operators()
+        operators = _supported_operators()
         tokens = list(tokenize_source(document.source))
         lines = document.lines
     except (SyntaxError, tokenize.TokenError):
@@ -257,10 +256,7 @@ def _find_incomplete_operators(document) -> list[types.Diagnostic]:
             continue
         if current.type == token.NAME and keyword.iskeyword(current.string):
             continue
-        if current.string.isidentifier() and operators[current.string] not in {
-            "binary",
-            "ternary",
-        }:
+        if current.string.isidentifier() and operators[current.string] != "binary":
             # Single-letter gate names such as ``s`` are ordinary
             # identifiers far more often than incomplete operators.
             continue
@@ -533,7 +529,7 @@ def _completion_items(document) -> list[types.CompletionItem]:
     items: list[types.CompletionItem] = []
     seen: set[str] = set()
 
-    for name, kind in list_known_operators().items():
+    for name, kind in _supported_operators().items():
         seen.add(name)
         items.append(
             types.CompletionItem(
@@ -618,8 +614,8 @@ def completion(
 
 
 def _semantic_tokens(document) -> types.SemanticTokens:
-    """Highlight registered symbolic operators where they actually occur."""
-    symbols = {name for name in list_known_operators() if not name.isidentifier()}
+    """Highlight binary/unary symbolic gates where they actually occur."""
+    symbols = {name for name in _supported_operators() if not name.isidentifier()}
     data: list[int] = []
     previous_line = 0
     previous_character = 0

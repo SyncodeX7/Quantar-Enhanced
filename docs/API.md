@@ -1,8 +1,12 @@
 # Quantar API guide
 
-Version 1.2.3 (current release). This page is the
-quick map of "where do I import X from?" and documents the public behavior that
-is easy to miss.
+> **AI-assisted docs.** Parts of this page were drafted or edited with AI
+> assistance. The project creator reviews and maintains the final text; see
+> [the AI notice](../website/docs/ai-notice.md).
+
+Version 1.3.1 (source tree and latest published release on PyPI).
+This page is the quick map of "where do I import X from?" and documents the
+public behavior that is easy to miss.
 
 ## Import styles
 
@@ -36,7 +40,7 @@ are resolved on first access.
 
 | Area | Names |
 | --- | --- |
-| Language | `parse`, `parse_ast`, `build_ast`, `lower_ast`, `compile_ast`, `QuantumOp`, `OperatorRegistry`, `load_operators`, `install_import_hook`, `preload_imports` |
+| Language | `parse`, `parse_ast`, `build_ast`, `lower_ast`, `compile_ast`, `install_import_hook`, `preload_imports` |
 | Simulator | `QuantumComputer`, `Qubit`, `Gate`, `CompositeGate`, `CircuitGate`, `named_gate`, `crk`, `to_openqasm3` |
 | Backend | `use_backend`, `set_backend`, `get_backend`, `available_backends`, `load_rust_backend`, `build_rust_backend`, `is_free_threaded` |
 | Seeding | `set_seed`, `get_seed`, `make_pcg64` |
@@ -180,41 +184,34 @@ kernels, including their NumPy twins, is in `stl.physics_algs.kernels`.
 
 ```python
 from lang_systems import (
-    parse, parse_ast, QuantumOp, OperatorCollector,
-    OperatorRegistry, load_operators, install_import_hook, preload_imports,
+    parse, parse_ast, build_ast, lower_ast, compile_ast,
+    install_import_hook, preload_imports,
 )
 ```
 
-`OperatorRegistry` provides isolated operator decorators for tests or explicit
-imports; the module-level `operator` decorator continues to use the global
-registry. Both support bracket/delimiter patterns, where each `{}` is one
-operand slot:
+`.qtr` files use Python syntax plus Quantar's binary/unary operators and
+built-in gate symbols. The parser, AST builder, import hook, and runner lower
+those operators to Quantar's runtime helpers.
 
 ```python
-from lang_systems import OperatorRegistry
 from lang_systems.operators import operator
 
-@operator.bracket("|{}>")
-def ket(value):
-    return ("ket", value)
+@operator.binary("<~>")
+def combine(left, right): ...
 
-@operator.bracket("<{}|{}>")
-def inner(bra, ket):
-    return bra, ket
+@operator.unary_pre("~flip~")
+def flip(value): ...
 
-ops = OperatorRegistry()
+@operator.unary_post("†")
+def adjoint(value): ...
 
-@ops.bracket("<{}|")
-def bra(value):
-    return ("bra", value)
+value = 1 <~> 2
+flipped = ~flip~ value
+adjointed = value†
 ```
 
-The examples above parse as `|x>`, `<x|`, and `<a|b>`; multi-slot patterns such
-as `"|{}><{}|"` parse as `|a><b|`. They lower to `QuantumOp` nodes with
-`kind="bracket"`, one operand per slot. `register_bracket()`,
-`list_bracket_operators()`, `is_bracket_operator()`, and `get_bracket_parts()`
-are available for explicit registration and introspection. Literal symbolic
-infix tokens (`x |> y`) are still registered with `@operator.binary("|>")`.
+Built-ins such as `<->`, `<-s->`, `<-i->`, `h`, and `~[x]` are available without
+declaration. Bracket-style user operators such as `|x>` are not supported.
 
 `qtr program.qtr` runs a Quantar program, and
 `qtr compile program.qtr out.py` compiles it to ordinary Python. During
@@ -293,6 +290,16 @@ Remove-Item Env:QUANTAR_VERBOSE_BUILD
 $env:QUANTAR_STRICT_RUST = "1"     # keep dependency warnings visible
 uv build
 ```
+
+Before cutting a release, run the small preflight:
+
+```powershell
+python pre_release.py
+```
+
+It checks Python/Cargo/extension versions, runs the tests, builds the docs in
+strict mode, and checks tracked files for whitespace errors. Build and upload
+remain manual.
 
 For release artifacts, build all wheels plus the source archive:
 

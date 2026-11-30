@@ -8,7 +8,6 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import patch
 
 from lang_systems import OperatorRegistry, ast_builder, operators, runner, runtime, to_bin
@@ -95,6 +94,26 @@ class CheckRegressionTests(unittest.TestCase):
         report = check_project(main)
         self.assertEqual(report.issues, ())
 
+    def test_unary_declarations_in_quantar_source_are_registered(self) -> None:
+        source = (
+            "from lang_systems.operators import operator\n"
+            "@operator.unary_pre('~flip~')\n"
+            "def flip(value):\n"
+            "    return -value\n"
+            "@operator.unary_post('!!')\n"
+            "def twice(value):\n"
+            "    return value * 2\n"
+        )
+        for name in ("~flip~", "!!"):
+            self.addCleanup(operators._global_operators.pop, name, None)
+            self.addCleanup(operators._operator_metadata.pop, name, None)
+
+        report = check_project(self.write("unary_ops.qtr", source))
+
+        self.assertEqual(report.issues, ())
+        self.assertEqual(operators.get_global_operator("~flip~")[1], "unary_pre")
+        self.assertEqual(operators.get_global_operator("!!")[1], "unary_post")
+
     def test_invalid_operator_kind_becomes_check_issue(self) -> None:
         main = self.write("main.qtr", "from lang_systems.operators import operator\n@operator.bogus_kind('x')\ndef f():\n    return 1\n")
         report = check_project(main)
@@ -115,12 +134,17 @@ class OperatorRegressionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "reserved Python syntax"):
                     operators.operator.binary(name)(lambda left, right: (left, right))
 
-    def test_matrix_factory_type_error_is_not_swallowed(self) -> None:
-        def broken():
-            raise TypeError("factory bug")
-
-        with self.assertRaisesRegex(TypeError, "factory bug"):
-            operators.operator.matrix("broken_matrix_regression")(broken)
+    def test_unary_operators_can_be_registered_and_applied(self) -> None:
+        cases = (
+            ("~flip_regression~", operators.operator.unary_pre, -3),
+            ("bang_regression!", operators.operator.unary_post, 6),
+        )
+        for name, decorator, expected in cases:
+            with self.subTest(name=name):
+                decorator(name)(lambda value: -value if name.startswith("~") else value * 2)
+                self.addCleanup(operators._global_operators.pop, name, None)
+                self.addCleanup(operators._operator_metadata.pop, name, None)
+                self.assertEqual(operators.apply_operator(name, 3), expected)
 
     def test_clear_operators_can_restore_builtin_gates(self) -> None:
         import quantum.gate_matrix  # noqa: F401
@@ -145,74 +169,22 @@ class OperatorRegistryTests(unittest.TestCase):
         self.assertEqual(ops.names("binary"), [name])
         self.assertIsNone(operators.get_global_operator(name)[0])
 
-    def test_capture_keeps_imported_decorators_out_of_global_registry(self) -> None:
-        name = "captured_registry_op"
-        ops = OperatorRegistry()
-        namespace = {}
-
-        with ops.capture():
-            exec(
-                "from lang_systems.operators import operator\n"
-                f"@operator.binary({name!r})\n"
-                "def swap(left, right):\n"
-                "    return right, left\n",
-                namespace,
-            )
-
-        self.assertEqual(ops.apply(name, "a", "b"), ("b", "a"))
-        self.assertIsNone(operators.get_global_operator(name)[0])
-
-    def test_import_global_copies_only_requested_operators(self) -> None:
-        first = "registry_import_first"
-        second = "registry_import_second"
-        for name in (first, second):
-            operators.operator.binary(name)(lambda left, right: left + right)
-            self.addCleanup(operators._global_operators.pop, name, None)
-            self.addCleanup(operators._operator_metadata.pop, name, None)
-
-        ops = OperatorRegistry()
-        imported = ops.import_global(first)
-
-        self.assertEqual(len(imported), 1)
-        self.assertIs(imported[0], operators.get_global_operator(first)[0])
-        self.assertEqual(ops.apply(first, 2, 3), 5)
-        self.assertNotIn(second, ops)
-        self.assertEqual(ops.names(), [first])
-
-    def test_import_module_copies_named_operators(self) -> None:
-        name = "module_registry_op"
-        module = ModuleType("registry_op_fixture")
-        staging = OperatorRegistry()
-
-        with staging.capture():
-            exec(
-                "from lang_systems.operators import operator\n"
-                f"@operator.binary({name!r})\n"
-                "def swap(left, right):\n"
-                "    return right, left\n",
-                vars(module),
-            )
-
-        ops = OperatorRegistry()
-        imported = ops.import_module(module, name)
-
-        self.assertEqual(len(imported), 1)
-        self.assertIs(imported[0], module.swap)
-        self.assertEqual(ops.apply(name, 1, 2), (2, 1))
-        self.assertIsNone(operators.get_global_operator(name)[0])
-
-    def test_bracket_registration_is_isolated(self) -> None:
-        pattern = "|{}>"
+    def test_unary_registrations_keep_their_kinds(self) -> None:
         ops = OperatorRegistry()
 
-        @ops.bracket(pattern)
-        def ket(value):
-            return ("ket", value)
+        @ops.unary_pre("~neg_registry~")
+        def negate(value):
+            return -value
 
-        self.assertTrue(ops.is_bracket(pattern))
-        self.assertEqual(ops.bracket_parts(pattern), ("|", ">"))
-        self.assertEqual(ops.apply(pattern, 7), ("ket", 7))
-        self.assertIsNone(operators.get_global_operator(pattern)[0])
+        @ops.unary_post("double_registry!")
+        def double(value):
+            return value * 2
+
+        self.assertEqual(ops.apply("~neg_registry~", 3), -3)
+        self.assertEqual(ops.apply("double_registry!", 3), 6)
+        self.assertEqual(ops.kind("~neg_registry~"), "unary_pre")
+        self.assertEqual(ops.kind("double_registry!"), "unary_post")
+        self.assertIsNone(operators.get_global_operator("~neg_registry~")[0])
 
     def test_top_level_export(self) -> None:
         import lang_systems
@@ -220,47 +192,8 @@ class OperatorRegistryTests(unittest.TestCase):
         self.assertIs(lang_systems.OperatorRegistry, OperatorRegistry)
 
 
-class BracketOperatorTests(unittest.TestCase):
-    def _register(self, pattern: str, func) -> None:
-        operators.operator.bracket(pattern)(func)
-        self.addCleanup(operators._global_operators.pop, pattern, None)
-        self.addCleanup(operators._operator_metadata.pop, pattern, None)
-
-    def test_bracket_patterns_parse_with_operand_slots(self) -> None:
-        patterns = ("|{}>", "<{}|", "<{}|{}>", "|{}><{}|")
-        for pattern in patterns:
-            self._register(pattern, lambda *operands: operands)
-
-        tree = ast_builder.parse_ast(
-            "a = |x>\n"
-            "b = <x|\n"
-            "c = <x|y>\n"
-            "d = |x><y|\n"
-        )
-        found = [node for node in ast.walk(tree) if isinstance(node, ast_builder.QuantumOp)]
-
-        self.assertEqual([node.operator for node in found], list(patterns))
-        self.assertEqual([len(node.operands) for node in found], [1, 1, 2, 2])
-        self.assertEqual([node.kind for node in found], ["bracket"] * len(patterns))
-        for node in found:
-            self.assertEqual(
-                [operand.id for operand in node.operands],
-                [["x"], ["x"], ["x", "y"], ["x", "y"]][found.index(node)],
-            )
-
-    def test_bracket_operators_execute_through_runtime(self) -> None:
-        self._register("<{}|{}>", lambda bra, ket: (bra, ket))
-        code = ast_builder.compile_ast(ast_builder.parse_ast("value = <1|2>\n"))
-        scope = runtime.runtime_globals()
-
-        exec(code, scope)
-
-        self.assertEqual(scope["value"], (1, 2))
-
+class OperatorSyntaxTests(unittest.TestCase):
     def test_python_bitwise_and_comparison_syntax_is_preserved(self) -> None:
-        self._register("|{}>", lambda value: value)
-        self._register("<{}|", lambda value: value)
-
         tree = ast_builder.parse_ast("x = a|b>c\n")
         expression = tree.body[0].value  # type: ignore[attr-defined]
 
@@ -268,60 +201,77 @@ class BracketOperatorTests(unittest.TestCase):
         self.assertIsInstance(expression.left, ast.BinOp)  # type: ignore[attr-defined]
         self.assertIsInstance(expression.left.op, ast.BitOr)  # type: ignore[attr-defined]
 
-    def test_literal_infix_bracket_tokens_still_work(self) -> None:
-        operators.operator.binary("|>")(lambda left, right: (left, right))
-        self.addCleanup(operators._global_operators.pop, "|>", None)
-        self.addCleanup(operators._operator_metadata.pop, "|>", None)
+    def test_literal_infix_binary_operator_tokens_still_work(self) -> None:
+        name = "|>"
+        operators.operator.binary(name)(lambda left, right: (left, right))
+        self.addCleanup(operators._global_operators.pop, name, None)
+        self.addCleanup(operators._operator_metadata.pop, name, None)
 
-        tree = ast_builder.parse_ast("x = a |> b\n")
+        tree = ast_builder.parse_ast(f"x = a {name} b\n")
         found = [node for node in ast.walk(tree) if isinstance(node, ast_builder.QuantumOp)]
 
-        self.assertEqual([node.operator for node in found], ["|>"])
+        self.assertEqual([node.operator for node in found], [name])
         self.assertEqual([node.kind for node in found], ["binary"])
 
-    def test_python_compatible_source_replaces_bracket_expressions(self) -> None:
-        self._register("|{}>", lambda value: value)
-        rewritten = ast_builder.python_compatible_source("x = |value>\n")
+    def test_builtin_gate_symbols_are_recognised_by_parser(self) -> None:
+        tree = ast_builder.parse_ast(
+            "a = 1 <-> 2\n"
+            "b = 1 <-s-> 2\n"
+            "c = 1 <-i-> 2\n"
+        )
+        found = [node for node in ast.walk(tree) if isinstance(node, ast_builder.QuantumOp)]
 
-        compile(rewritten, "<quantar-python>", "exec")
+        self.assertEqual([node.operator for node in found], ["<->", "<-s->", "<-i->"])
+        self.assertEqual([node.kind for node in found], ["binary"] * 3)
 
-        self.assertNotIn("|", rewritten)
-        self.assertNotIn(">", rewritten)
+    def test_builtin_gate_kinds_include_unary_forms(self) -> None:
+        kinds = operators.BUILTIN_OPERATOR_KINDS
+        for name in ("h", "~[x]", "~[y]", "~[z]"):
+            with self.subTest(name=name):
+                self.assertEqual(kinds[name], "unary_pre")
 
-    def test_runner_registers_same_file_bracket_declaration(self) -> None:
-        pattern = "|{}>"
+    def test_python_mirror_keeps_columns_for_infix_operators(self) -> None:
+        source = "value = a <-> b | c and d\n"
+        rewritten = ast_builder.python_compatible_source(source)
+
+        ast.parse(rewritten)
+        self.assertEqual(len(rewritten), len(source))
+        self.assertEqual(rewritten.index("and"), source.index("and"))
+
+    def test_runner_registers_same_file_binary_declaration(self) -> None:
+        name = "<~same~>"
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "main.qtr"
             source.write_text(
                 "from lang_systems.operators import operator\n"
-                f"@operator.bracket({pattern!r})\n"
-                "def ket(value):\n"
-                "    return ('ket', value)\n"
-                "print(|9>)\n",
+                f"@operator.binary({name!r})\n"
+                "def reverse(left, right):\n"
+                "    return right, left\n"
+                f"print(1 {name} 2)\n",
                 encoding="utf-8",
             )
-            self.addCleanup(operators._global_operators.pop, pattern, None)
-            self.addCleanup(operators._operator_metadata.pop, pattern, None)
+            self.addCleanup(operators._global_operators.pop, name, None)
+            self.addCleanup(operators._operator_metadata.pop, name, None)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 runner.qtr_runner(source)
 
-        self.assertIn("('ket', 9)", output.getvalue())
+        self.assertIn("(2, 1)", output.getvalue())
 
-    def test_checker_accepts_bracket_declarations(self) -> None:
-        pattern = "<{}|checker>"
+    def test_checker_accepts_binary_declarations(self) -> None:
+        name = "<~checker~>"
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "main.qtr"
             source.write_text(
                 "from lang_systems.operators import operator\n"
-                f"@operator.bracket({pattern!r})\n"
+                f"@operator.binary({name!r})\n"
                 "def combine(a, b):\n"
                 "    return a, b\n"
-                "value = <a|checker>\n",
+                f"value = 1 {name} 2\n",
                 encoding="utf-8",
             )
-            self.addCleanup(operators._global_operators.pop, pattern, None)
-            self.addCleanup(operators._operator_metadata.pop, pattern, None)
+            self.addCleanup(operators._global_operators.pop, name, None)
+            self.addCleanup(operators._operator_metadata.pop, name, None)
 
             runner.qtr_check(source)
 

@@ -3,14 +3,14 @@
 # `hatch_build.py` (via lang_systems.pegen_gram_gen) splices this onto the vendored
 # CPython grammar (Grammar/python.gram) and generates lang_systems/quantar_parser.py.
 # Everything below is the *only* quantum-specific grammar; the whole rest of
-# Python is inherited, so quantar is a strict superset of Python.
+# Python is inherited, so Quantar is a strict superset of Python.
 #
 # Operators are matched against the `quantar.operators` registry at runtime, in
-# two forms (see lang_systems/quantar.py):
+# three forms (see lang_systems/quantar.py):
 #
-#   symbolic    a  <->  b        matched by QUANTUM_OP   (lang_systems/quantar_tokens.py)
-#   identifier  a  CNOT  b       matched by QUANTUM_NAME (any registered NAME)
-#   bracket     |x>, <x|b>       matched by QUANTUM_BRACKET (one merged token)
+#   binary     a  <->  b        QUANTUM_OP / QUANTUM_NAME
+#   prefix     h  q             QUANTUM_PREFIX / QUANTUM_PREFIX_NAME
+#   postfix    q  †             QUANTUM_POSTFIX / QUANTUM_POSTFIX_NAME
 #
 # Precedence: custom operators bind *between* `comparison` and `bitwise_or`,
 # on both sides of a comparison. lang_systems.pegen_gram_gen rewires
@@ -20,13 +20,19 @@
 #   or > and > not > comparisons > quantum_operator > | ^ & << >> > + - > * / ...
 
 quantum_expr[expr_ty]:
-    | a=quantum_expr quantum_operator b=bitwise_or
-    | quantum_bracket
+    | a=quantum_expr quantum_binary_operator b=bitwise_or
+    | a=quantum_expr quantum_postfix_operator
+    | quantum_prefix_operator a=quantum_expr
     | bitwise_or
 
-quantum_operator[expr_ty]:
+quantum_binary_operator[expr_ty]:
     | QUANTUM_OP
     | QUANTUM_NAME
 
-quantum_bracket[expr_ty]:
-    | QUANTUM_BRACKET
+quantum_prefix_operator[expr_ty]:
+    | QUANTUM_PREFIX
+    | QUANTUM_PREFIX_NAME
+
+quantum_postfix_operator[expr_ty]:
+    | QUANTUM_POSTFIX
+    | QUANTUM_POSTFIX_NAME

@@ -1,24 +1,22 @@
-"""Generic operator registry and ``@operator`` decorator.
+"""Registry and decorators for Quantar's binary and unary operators.
 
-Completely independent of quantum code -- it can be used for anything.
-
-Operator kinds are named by **how the operator is written**, which is usually
-what you care about:
+Operators are ordinary Python callables registered under a source-level name.
+The supported source forms are:
 
     kind          operands   example
     ----------    --------   -------------------------
-    nullary       0          ``pi``
-    unary_pre     1          ``-x``, ``~x``
-    unary_post    1          ``x!``, ``x†``
+    unary_pre     1          ``h q``
+    unary_post    1          ``q†``
     binary        2          ``a <-> b``
-    ternary       3          ``a ? b : c``
-    callable      any        ``f(a, b, c)``
-    matrix        0          a gate factory returning an ``np.ndarray``
+
+The `matrix` kind is kept for the built-in gate factories (``h_MAT`` and
+friends), and `nullary`/`ternary`/`callable` remain available for compatibility.
+Bracket-style operators such as ``|x>`` are not supported.
 
 ``kind`` is optional and defaults to ``"callable"``. Common synonyms are
 accepted (``"unary"``/``"prefix"`` -> ``unary_pre``, ``"infix"`` -> ``binary``,
-...), so existing code keeps working. As a shortcut you can write
-``@operator.binary("CNOT")`` instead of ``@operator(kind="binary", name="CNOT")``.
+...). As a shortcut you can write ``@operator.binary("<~>")`` instead of
+``@operator(kind="binary", name="<~>")``.
 
 :class:`OperatorRegistry` provides the same decorators in an isolated namespace,
 which is useful in tests or when importing only a few named operators.
@@ -43,7 +41,6 @@ OperatorKind = Literal[
     "ternary",
     "callable",
     "matrix",
-    "bracket",
 ]
 
 #: Every accepted kind, in a convenient order for docs/validation.
@@ -55,7 +52,6 @@ OPERATOR_KINDS: tuple[str, ...] = (
     "ternary",
     "callable",
     "matrix",
-    "bracket",
 )
 
 #: Friendly synonyms, so the old names and obvious variations still work.
@@ -74,17 +70,11 @@ _KIND_ALIASES: dict[str, str] = {
     "func": "callable",
     "gate": "matrix",
     "gate_matrix": "matrix",
-    "braket": "bracket",
-    "delimiter": "bracket",
 }
 
-#: A ``{}`` in a bracket pattern marks where one operand appears in source.
-BRACKET_PLACEHOLDER = "{}"
-
-
-#: Operators that the language knows syntactically even before their runtime
-#: implementation is imported.  Keeping these names here means ``parse()`` does
-#: not have to import the quantum simulator just to recognise ``a <-> b``.
+#: Operators the language knows syntactically before their runtime
+#: implementation is imported. This lets the parser recognise ``a <-> b``
+#: without importing the quantum simulator first.
 BUILTIN_OPERATOR_KINDS: dict[str, str] = {
     "<->": "binary",
     "<-i->": "binary",
@@ -111,20 +101,6 @@ def normalize_kind(kind: str) -> str:
             f"Unknown operator kind {kind!r}. Choose one of: {', '.join(OPERATOR_KINDS)}."
         )
     return key
-
-
-def bracket_parts(pattern: str) -> tuple[str, ...] | None:
-    """Split a bracket pattern on ``{}`` placeholders.
-
-    ``"|{}>"`` becomes ``("|", ">")``, ``"<{}|{}>"`` becomes
-    ``("<", "|", ">")``. ``None`` means `pattern` is not a bracket pattern.
-    """
-    if not isinstance(pattern, str) or BRACKET_PLACEHOLDER not in pattern:
-        return None
-    parts = tuple(pattern.split(BRACKET_PLACEHOLDER))
-    if len(parts) < 2 or not any(parts):
-        return None
-    return parts
 
 
 # Global operator registry
@@ -180,7 +156,8 @@ def _register_into(
     if isinstance(func, (staticmethod, classmethod)):
         func = func.__func__
 
-    # For matrix kind, call once now to validate and cache the matrix.
+    # Matrix factories are validated once and cached so lowering can apply the
+    # resulting matrix without re-running user code at parse time.
     if kind == "matrix":
         import numpy as np
 
@@ -192,7 +169,7 @@ def _register_into(
                 raise ValueError(
                     f"Matrix operator '{name}' must be callable without arguments"
                 ) from error
-            # Instance method: defer the call until an instance is supplied.
+
             def instance_wrapper(instance):
                 return func(instance)
 
@@ -212,7 +189,6 @@ def _register_into(
         metadata[name] = {"kind": kind, "requires_instance": False}
         return func
 
-    # unary_pre / unary_post / binary / ternary / nullary / callable
     code = getattr(func, "__code__", None)
     requires_instance = bool(code and "self" in code.co_varnames)
     _mark(func, name, kind, requires_instance)
@@ -227,44 +203,8 @@ def _register_into(
     return wrapper
 
 
-def _register_bracket_into(
-    target: dict[str, Callable],
-    metadata: dict[str, dict[str, Any]],
-    pattern: str,
-    func: Callable,
-    kind: OperatorKind = "bracket",
-) -> Callable:
-    parts = bracket_parts(pattern)
-    if parts is None:
-        raise ValueError(
-            "Bracket operator patterns need at least one '{}' placeholder and "
-            "some literal bracket text"
-        )
-    result = _register_into(target, metadata, pattern, normalize_kind(kind), func)
-    entry = metadata.setdefault(pattern, {})
-    entry["is_bracket"] = True
-    entry["bracket_parts"] = parts
-    result._is_bracket_operator = True  # type: ignore[attr-defined]
-    result._bracket_parts = parts  # type: ignore[attr-defined]
-    return result
-
-
-def register_bracket(
-    pattern: str,
-    func: Callable,
-    *,
-    kind: OperatorKind = "bracket",
-) -> Callable:
-    """Register `func` as a delimiter-style operator pattern.
-
-    Use ``{}`` for each operand, e.g. ``"|{}>"`` or ``"<{}|{}>"``.
-    """
-    target, metadata = _registration_target()
-    return _register_bracket_into(target, metadata, pattern, func, kind)
-
-
 class operator:
-    """Register a callable under an arbitrary name.
+    """Register a callable under an arbitrary source-level name.
 
     The name can be any non-reserved string: capital letters, symbols, unicode,
     etc. Python keywords and operator tokens cannot be registered because they
@@ -273,36 +213,24 @@ class operator:
 
     Examples::
 
-        @operator(kind="matrix", name="h")
+        @operator.matrix("h")
         def h_MAT(): ...
 
-        @operator.binary("<->")
-        def swap(control, target): ...
+        @operator.binary("<~>")
+        def combine(left, right): ...
 
         @operator.unary_post("†")
         def adjoint(qubit): ...
 
-        @operator.bracket("<{}|{}>")
-        def inner(bra, ket): ...
-
     ``kind`` may be omitted (default ``"callable"``).
     """
 
-    def __init__(
-        self,
-        name: str,
-        kind: OperatorKind = "callable",
-        *,
-        bracket: bool = False,
-    ):
+    def __init__(self, name: str, kind: OperatorKind = "callable"):
         self.name = name
         self.kind = kind
-        self.is_bracket = bracket
 
     def __call__(self, func: Callable) -> Callable:
-        if self.is_bracket:
-            return register_bracket(self.name, func, kind=self.kind) #type: ignore
-        return _register(self.name, self.kind, func) #type: ignore
+        return _register(self.name, self.kind, func)
 
     # ─── Convenience constructors ───
 
@@ -327,21 +255,15 @@ class operator:
         return cls(name, "ternary")
 
     @classmethod
-    def callable(cls, name: str) -> "operator": 
+    def callable(cls, name: str) -> "operator":
         return cls(name, "callable")
 
     @classmethod
     def matrix(cls, name: str) -> "operator":
         return cls(name, "matrix")
 
-    @classmethod
-    def bracket(cls, pattern: str, *, kind: OperatorKind = "bracket") -> "operator":
-        """Register a delimiter pattern where each ``{}`` holds one operand."""
-        return cls(pattern, kind, bracket=True)
-
 
 # ─── Static operator declarations ───
-
 
 _DECLARATION_RE = re.compile(r"@(?P<decorator>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2})\s*\((?P<args>[^)]*)\)")
 _IMPORT_OPERATOR_RE = re.compile(r"from\s+[\w.]+\s+import\s+operator(?:\s+as\s+(?P<alias>\w+))?")
@@ -373,16 +295,14 @@ def _register_placeholder_operator(name: str, kind: str) -> None:
     """Register a parse-only stand-in for an operator declared in source."""
     canonical = normalize_kind(kind)
     if canonical == "matrix":
-        def placeholder(): #type: ignore
+        def placeholder():  # type: ignore
             import numpy as np
+
             return np.zeros((2, 2), dtype=complex)
     else:
         def placeholder(*args, **kwargs):
             return None
-    if canonical == "bracket":
-        register_bracket(name, placeholder)
-        return
-    operator(name, kind)(placeholder) #type: ignore
+    operator(name, kind)(placeholder)  # type: ignore
 
 
 def register_declared_operators(source: str) -> None:
@@ -445,35 +365,30 @@ def get_operator_kind(name: str) -> str | None:
 
 
 def get_known_operator_kind(name: str) -> str | None:
-    """Get the kind of a registered or built-in operator."""
+    """Get the runtime kind of a registered or built-in operator."""
     kind = get_operator_kind(name)
     if kind is not None:
         return kind
     return BUILTIN_OPERATOR_KINDS.get(name)
 
 
+def get_operator_syntax_kind(name: str) -> str | None:
+    """Get the source syntax kind for a registered or built-in operator.
+
+    Built-in gates are registered as ``matrix`` callables for the simulator, but
+    their source spelling is still binary (``a <-> b``) or unary-prefix
+    (``h q``). Parser, AST, and editor features must use this kind rather than
+    the runtime implementation kind.
+    """
+    builtin = BUILTIN_OPERATOR_KINDS.get(name)
+    if builtin is not None:
+        return builtin
+    return get_operator_kind(name)
+
+
 def is_known_operator(name: str) -> bool:
     """Return whether `name` is a registered or built-in operator."""
     return name in _global_operators or name in BUILTIN_OPERATOR_KINDS
-
-
-def is_bracket_operator(name: str) -> bool:
-    """Return whether `name` is a registered delimiter-style pattern."""
-    return bool(_operator_metadata.get(name, {}).get("is_bracket"))
-
-
-def get_bracket_parts(name: str) -> tuple[str, ...] | None:
-    """Return the literal pieces around a bracket pattern's ``{}`` slots."""
-    meta = _operator_metadata.get(name)
-    if not meta or not meta.get("is_bracket"):
-        return None
-    parts = meta.get("bracket_parts")
-    return tuple(parts) if parts else bracket_parts(name)
-
-
-def list_bracket_operators() -> list[str]:
-    """List registered delimiter-style operator patterns."""
-    return [name for name in _global_operators if is_bracket_operator(name)]
 
 
 def get_operator_requires_instance(name: str) -> bool:
@@ -502,15 +417,17 @@ def list_operators(kind: str | None = None) -> list[str]:
     if kind is None:
         return list(_global_operators.keys())
     wanted = normalize_kind(kind)
-    return [name for name in _global_operators if _operator_metadata.get(name, {}).get("kind") == wanted]
+    return [
+        name
+        for name in _global_operators
+        if _operator_metadata.get(name, {}).get("kind") == wanted
+    ]
+
 
 def list_known_operators() -> dict[str, str]:
     """Return every registered and built-in operator mapped to its kind."""
     names = set(list_operators()) | set(BUILTIN_OPERATOR_KINDS)
-    return {
-        name: get_known_operator_kind(name) or "callable"
-        for name in names
-    }
+    return {name: get_known_operator_kind(name) or "callable" for name in names}
 
 
 class OperatorRegistry:
@@ -580,17 +497,6 @@ class OperatorRegistry:
     def matrix(self, name: str) -> Callable[[Callable], Callable]:
         return self.operator(name, "matrix")
 
-    def bracket(
-        self,
-        pattern: str,
-        *,
-        kind: OperatorKind = "bracket",
-    ) -> Callable[[Callable], Callable]:
-        """Return a decorator for a delimiter pattern with ``{}`` operand slots."""
-        def decorate(func: Callable) -> Callable:
-            return _register_bracket_into(self._operators, self._metadata, pattern, func, kind)
-        return decorate
-
     # ─── Lookup ───
 
     def get(self, name: str) -> Callable | None:
@@ -631,18 +537,6 @@ class OperatorRegistry:
         """Return whether an operator is an instance method."""
         meta = self._metadata.get(name)
         return bool(meta and meta.get("requires_instance"))
-
-    def is_bracket(self, name: str) -> bool:
-        """Return whether `name` is a delimiter-style pattern."""
-        return bool(self._metadata.get(name, {}).get("is_bracket"))
-
-    def bracket_parts(self, name: str) -> tuple[str, ...] | None:
-        """Return the literal pieces around a bracket pattern's slots."""
-        meta = self._metadata.get(name)
-        if not meta or not meta.get("is_bracket"):
-            return None
-        parts = meta.get("bracket_parts")
-        return tuple(parts) if parts else bracket_parts(name)
 
     def names(self, kind: str | None = None) -> list[str]:
         """List names in this registry, optionally filtered to one `kind`."""
@@ -696,14 +590,10 @@ class OperatorRegistry:
     def _copy_marked(self, name: str, value: Callable) -> Callable:
         declared_kind = getattr(value, "_kind", None)
         self._operators[name] = value
-        entry: dict[str, Any] = {
+        self._metadata[name] = {
             "kind": normalize_kind(declared_kind) if declared_kind else "callable",
             "requires_instance": bool(getattr(value, "_requires_instance", False)),
         }
-        if getattr(value, "_is_bracket_operator", False):
-            entry["is_bracket"] = True
-            entry["bracket_parts"] = tuple(getattr(value, "_bracket_parts", ()))
-        self._metadata[name] = entry
         return value
 
     def import_global(self, *names: str) -> tuple[Callable, ...]:
@@ -832,22 +722,17 @@ def apply_operator(name: str, *args, **kwargs) -> Any:
 
 __all__ = [
     "operator",
-    "register_bracket",
     "OperatorRegistry",
     "OperatorKind",
     "OPERATOR_KINDS",
     "normalize_kind",
     "BUILTIN_OPERATOR_KINDS",
-    "BRACKET_PLACEHOLDER",
-    "bracket_parts",
-    "is_bracket_operator",
-    "get_bracket_parts",
-    "list_bracket_operators",
     "get_operator",
     "get_global_operator",
     "get_global_operator_matrix",
     "get_operator_kind",
     "get_known_operator_kind",
+    "get_operator_syntax_kind",
     "is_known_operator",
     "get_operator_requires_instance",
     "get_operator_matrix",

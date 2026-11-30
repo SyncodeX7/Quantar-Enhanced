@@ -2,10 +2,16 @@
 
 ![Quantar Demo]()
 
-Quantar is a strict superset of Python for quantum computing and physics
-simulations. It keeps Python syntax and adds custom infix operators such as
-`a <-> b`, plus a library of quantum gates, circuits, algorithms, and physics
-helpers.
+Quantar is a Python toolkit for quantum computing and physics simulations. It
+provides quantum gates, circuits, algorithms, and physics helpers with NumPy,
+Numba, and optional Rust kernels. `.qtr` files are Python plus a small set of
+binary and unary operators, including built-in gate symbols, run through the
+`qtr` CLI. Think of it as Python that took a physics class and came back with
+better toys.
+
+> **AI-assisted docs.** Parts of this documentation were drafted or edited with
+> AI assistance. The project creator reviews and maintains the final text; see
+> [the AI notice](website/docs/ai-notice.md).
 
 ## Requirements
 
@@ -84,9 +90,8 @@ disable Numba entirely.
 ## VS Code extension
 
 The extension lives in `extension/`. It provides Python-based syntax
-highlighting for `.qtr` and `.quantar` files, parser diagnostics, and semantic
-highlighting for registered Quantar operators. Operators use one consistent
-cyan accent; the rest of the syntax follows the active VS Code theme.
+highlighting for `.qtr` and `.quantar` files, parser diagnostics, and the
+`Quantar: Check Program` command. Syntax follows the active VS Code theme.
 
 ```bash
 python -m pip install -e ".[lsp]"
@@ -98,111 +103,80 @@ Open the project root in VS Code and press F5 to launch the `Run Quantar
 Extension` development configuration. The extension uses the Python
 interpreter selected by the VS Code Python extension. Install the LSP extra in
 that interpreter; for a local checkout, run the install command above from the
-project root.
+project root. If VS Code selects an interpreter without `pygls`/`lsprotocol`,
+the language server exits faster than a qubit during measurement. Set
+`quantar.pythonPath` to a Python executable that has them instead:
+
+```json
+"quantar.pythonPath": "C:/path/to/python-with-quantar-lsp/python.exe"
+```
+
+On macOS/Linux, use the corresponding executable path, for example
+`"/path/to/venv/bin/python"`.
 
 ## Parsing Quantar
 
-`lang_systems.parse()` returns pegen's raw parse tree. This is the low-level
-form used by tooling and tests:
+`lang_systems.parse()` returns pegen's raw parse tree for Python source with
+Quantar's binary/unary operator syntax. This is the low-level form used by
+tooling and tests:
 
 ```python
 from lang_systems import parse
 
-tree = parse("a <-> b\nx = 1 + 2\n")
+tree = parse("x = 1 + 2\n")
 ```
 
-`lang_systems.parse_ast()` returns a normal Python AST with custom `QuantumOp`
-nodes:
+`lang_systems.parse_ast()` returns a normal Python AST:
 
 ```python
 import ast
 
-from lang_systems import OperatorCollector, parse_ast
+from lang_systems import parse_ast
 
-module = parse_ast("x = a <-> b\n")
+module = parse_ast("x = 1 + 2\n")
 print(ast.dump(module, indent=2))
-
-collector = OperatorCollector()
-collector.visit(module)
-print(collector.operators)  # [("<->", "binary")]
 ```
 
-Custom operators are registered with `lang_systems.operators.operator`:
+Quantar gates are also available as binary and unary operators. The built-in
+gate symbols work out of the box; user-defined operators are registered with
+`@operator.binary`, `@operator.unary_pre`, and `@operator.unary_post`:
 
 ```python
+import quantum
 from lang_systems.operators import operator
 
-@operator.binary("><")
-def reverse(left, right):
-    return right, left
+qc = quantum.QuantumComputer(2)
+
+# Built-in gate operators
+qc[0] <-> qc[1]          # swap
+qc[0] <-s-> qc[1]       # controlled-S
+qc[1] <-i-> qc[0]       # controlled-T
+h qc[0]                 # Hadamard
+
+# Explicit gate calls still work
+qc[0].apply_gate(quantum.h_MAT())
+qc.apply_gate(quantum.swap_MAT(), [0, 1])
+
+# Math-style user operators
+@operator.binary("<~>")
+def combine(left, right):
+    return left + right
+
+@operator.unary_pre("~flip~")
+def flip(value):
+    return -value
+
+@operator.unary_post("†")
+def adjoint(value):
+    return value
+
+x = 3
+print(1 <~> 2, ~flip~ x, x†)
 ```
 
-Bracket-style operators are registered as delimiter patterns: each `{}` marks
-where one operand appears in source.
-
-```python
-from lang_systems.operators import operator
-
-@operator.bracket("|{}>")
-def ket(value):
-    return ("ket", value)
-
-@operator.bracket("<{}|")
-def bra(value):
-    return ("bra", value)
-
-@operator.bracket("<{}|{}>")
-def inner(bra, ket):
-    return "inner", bra, ket
-
-@operator.bracket("|{}><{}|")
-def outer(bra, ket):
-    return "outer", bra, ket
-```
-
-They are then written with the operands inside the delimiters:
-
-```python
-a = |qubit>       # ket(qubit)
-b = <qubit|       # bra(qubit)
-c = <bra|ket>     # inner(bra, ket)
-d = |a><b|        # outer(a, b)
-```
-
-The resulting AST nodes are `QuantumOp` objects whose `operator` is the pattern,
-`operands` are the values from each slot, and `kind` is `"bracket"`. Ordinary
-Python `|`, `<`, and `>` expressions are unaffected. For a literal infix token
-such as `x |> y`, keep using `@operator.binary("|>")` instead.
-
-For an isolated set of operators (useful in tests, or to import only a few
-names), use `OperatorRegistry`:
-
-```python
-from lang_systems import OperatorRegistry
-
-ops = OperatorRegistry()
-
-@ops.binary("><")
-def reverse(left, right):
-    return right, left
-
-reverse = ops["><"]
-ops.apply("><", 1, 2)  # (2, 1)
-ops.import_global("h")  # copy specific global operators into ops
-
-@ops.bracket("<{}|{}>")
-def inner(bra, ket):
-    return bra, ket
-```
-
-If the operators live in another module, import that module before parsing:
-
-```python
-from lang_systems import load_operators, parse
-
-load_operators("my_package.quantar_ops")
-tree = parse("a >< b\n")
-```
+Bracket-style user operators such as `|x>` are not supported. The bracketed
+built-in gate names (`~[x]`, `~[y]`, and `~[z]`) are built-ins, not user-defined
+bracket operators.
 
 ## Quantar as a library
 
@@ -213,7 +187,7 @@ packages lazily, so importing it stays lightweight:
 import quantar
 
 q = quantar.QuantumComputer(2)
-tree = quantar.parse_ast("a <-> b\n")
+tree = quantar.parse_ast("x = 1 + 2\n")
 print(quantar.__version__)
 
 quantar.lang_systems
@@ -316,8 +290,9 @@ Deprecation warnings (for example `num-traits 0.2.19`'s deprecated
 `QUANTAR_STRICT_RUST=1` to keep them visible.
 The only version to edit is `__version__` in `src/lang_systems/__init__.py`;
 `hatch_build.py` copies it into `rust/Cargo.toml` and `rust/Cargo.lock` before
-every build. Check consistency with `python version_sync.py --check` (or just
-run `uv build`, which syncs automatically):
+every build. Check consistency with `python version_sync.py --check`; before a
+release, run `python pre_release.py` for the full version/test/docs/whitespace
+preflight (or just run `uv build`, which syncs versions automatically):
 
 ```powershell
 $env:QUANTAR_VERBOSE_BUILD = "1"   # detailed maturin/cargo output
@@ -386,22 +361,18 @@ Regular Python imports work inside `.qtr` files, and Quantar can import other
 
 ```python
 # gates.qtr
-from lang_systems.operators import operator
+VALUE = 42
 
-@operator.binary("<~>")
 def reverse(left, right):
     return right, left
-
-VALUE = 42
 ```
 
 ```python
 # main.qtr
-from gates import VALUE
-import gates
+from gates import VALUE, reverse
 
 a, b = 1, 2
-print(a <~> b)   # operator is registered before parsing
+print(reverse(a, b))
 print(VALUE)
 ```
 
@@ -436,7 +407,7 @@ uv build
 
 The generated parser is `src/lang_systems/quantar_parser.py`; the build hook in
 `hatch_build.py` regenerates it automatically. The parser is generated from
-CPython's `Grammar/python.gram` plus the operator overlay in
+CPython's `Grammar/python.gram` plus the small overlay in
 `src/lang_systems/quantar.gram`.
 
 ## Project maturity
@@ -450,9 +421,9 @@ work.
 ### What is stable enough to use
 
 - **Language frontend:** the parser and AST builder handle Python syntax plus
-  Quantar's custom infix operators.
-- **Imports:** `.py` imports and `.qtr` module imports work, including operator
-  preloading, sibling modules, and relative imports inside packages.
+  binary/unary operators and built-in gate symbols for `.qtr` and `.py` files.
+- **Imports:** `.py` imports and `.qtr` module imports work, including sibling
+  modules and relative imports inside packages.
 - **Simulation:** the pure-Python/NumPy backend is the default and supports the
   main state-vector operations, circuits, QFT helpers, measurement, sampling,
   and QASM export.
@@ -462,8 +433,8 @@ work.
   stale, Quantar can build it locally when `cargo` and the Rust source tree are
   available.
 - **CLI:** `qtr` can run or compile `.qtr` files.
-- **LSP basics:** the VS Code extension provides syntax highlighting, operator
-  highlighting, and parser diagnostics.
+- **LSP basics:** the VS Code extension provides syntax highlighting, parser
+  diagnostics, and cargo-style `qtr check` diagnostics.
 
 ### What is still evolving
 

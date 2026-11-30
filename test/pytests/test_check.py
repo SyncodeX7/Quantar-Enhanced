@@ -86,6 +86,94 @@ class CheckProjectTests(unittest.TestCase):
 
         self.assertNotIn("OPERATOR SIDE EFFECT", output.getvalue())
 
+    def test_reports_undefined_name(self) -> None:
+        main = self.write(
+            "main.qtr",
+            "x = 10\n"
+            "y = 20\n"
+            "print(x, y)\n"
+            "z = catdoalksdhglsjhdfsjlhf\n",
+        )
+
+        with self.assertRaises(QuantarCheckError) as caught:
+            runner.qtr_check(main)
+
+        issues = caught.exception.issues
+        self.assertTrue(any(issue.line == 4 for issue in issues))
+        self.assertTrue(any("undefined name 'catdoalksdhglsjhdfsjlhf'" in issue.message for issue in issues))
+        self.assertTrue(any(f"{main}:4:" in issue.format() for issue in issues))
+
+    def test_defined_names_and_runtime_helpers_are_accepted(self) -> None:
+        main = self.write(
+            "main.qtr",
+            "from math import sqrt\n"
+            "result = sqrt(4)\n"
+            "\n"
+            "def double(value):\n"
+            "    local = value * 2\n"
+            "    return local\n"
+            "\n"
+            "values = [double(i) for i in range(3)]\n"
+            "print(__quantar_apply__, __name__, __file__, values)\n",
+        )
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = runner.qtr_check(main)
+
+        self.assertEqual(result, main)
+        self.assertIn("[CHECK] OK: 1 source file(s) checked", output.getvalue())
+
+    def test_dynamic_source_skips_undefined_name_check(self) -> None:
+        main = self.write("main.qtr", 'exec("late = 1")\nprint(late)\n')
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            runner.qtr_check(main)
+
+        self.assertIn("[CHECK] OK", output.getvalue())
+
+    def test_undefined_custom_operator_operand_is_reported(self) -> None:
+        main = self.write("main.qtr", "x = 1 <-> missing_operand\n")
+
+        with self.assertRaises(QuantarCheckError) as caught:
+            runner.qtr_check(main)
+
+        self.assertTrue(any("undefined name 'missing_operand'" in issue.message for issue in caught.exception.issues))
+
+    def test_reports_type_errors_with_original_locations(self) -> None:
+        main = self.write("main.qtr", "value = 1\nvalue()\n")
+
+        with self.assertRaises(QuantarCheckError) as caught:
+            runner.qtr_check(main)
+
+        type_issues = [
+            issue
+            for issue in caught.exception.issues
+            if issue.message.startswith("type error:")
+        ]
+        self.assertTrue(type_issues)
+        self.assertTrue(any(issue.path == main and issue.line == 2 for issue in type_issues))
+
+    def test_reports_python_compile_time_errors(self) -> None:
+        cases = {
+            "return_outside_function": "return 1\n",
+            "break_outside_loop": "break\n",
+            "yield_outside_function": "yield 1\n",
+            "await_outside_async": "await missing()\n",
+            "nonlocal_at_module": "nonlocal value\n",
+            "duplicate_argument": "def f(a, a):\n    pass\n",
+            "assignment_to_literal": "1 = x\n",
+            "broken_fstring": 'x = f"{"\n',
+        }
+
+        for name, source in cases.items():
+            with self.subTest(name=name):
+                main = self.write(f"{name}.qtr", source)
+                with self.assertRaises(QuantarCheckError) as caught:
+                    runner.qtr_check(main)
+                self.assertTrue(caught.exception.issues)
+
 
 class CheckCliTests(unittest.TestCase):
     def test_check_command_reports_cargo_style_errors(self) -> None:

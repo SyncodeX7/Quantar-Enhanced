@@ -2,7 +2,7 @@
   "name": "quantar-lang",
   "displayName": "Quantar Language Support",
   "description": "Syntax and language-server support for Quantar files",
-  "version": "1.2.0",
+  "version": "1.3.1",
   "publisher": "Gauthamrgb",
   "author": "Gautham_rgb",
   "license": "MIT",
@@ -90,7 +90,7 @@
       {
         "id": "quantarOperator",
         "superType": "operator",
-        "description": "Quantar symbolic and word-based operators"
+        "description": "Quantar binary/unary and built-in gate operators"
       }
     ],
     "semanticTokenScopes": [

@@ -19,8 +19,6 @@ _EXPORTS = {
     "QuantumOp": ("lang_systems.ast_builder", "QuantumOp"),
     "LowerQuantumOps": ("lang_systems.ast_builder", "LowerQuantumOps"),
     "OperatorRegistry": ("lang_systems.operators", "OperatorRegistry"),
-    "register_bracket": ("lang_systems.operators", "register_bracket"),
-    "list_bracket_operators": ("lang_systems.operators", "list_bracket_operators"),
     "load_operators": ("lang_systems.operators", "load_operators"),
     "list_known_operators": ("lang_systems.operators", "list_known_operators"),
     "install_import_hook": ("lang_systems.imports", "install_import_hook"),

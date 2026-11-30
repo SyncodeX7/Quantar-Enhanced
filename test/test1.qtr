@@ -1,5 +1,6 @@
 import quantum
 from quantum import QuantumComputer
+import quantar
 
 
 q = QuantumComputer(4)
@@ -13,7 +14,11 @@ q[0] <-> q[1]
 q[1] <-s-> q[2]
 q[2] <-i-> q[3]
 
+# the same gates can also be applied with ordinary Python calls
+q.apply_gate(quantum.swap_MAT(), [0, 1])
+
 print(q.state_vector)
+print(quantar.__version__)
 
 
 def foo():

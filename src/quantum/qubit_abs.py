@@ -259,11 +259,6 @@ class QuantumComputer:
             kind = normalize_kind(kind or "matrix")
             requires_instance = getattr(op, "_requires_instance", False)
 
-            if kind == "nullary":
-                if not callable(op):
-                    return op
-                return op(self) if requires_instance else op()
-
             if kind == "matrix":
                 if callable(op):
                     matrix = op(self) if requires_instance else op()
@@ -297,24 +292,9 @@ class QuantumComputer:
                 right = self.index_of(target_qubits[1])
                 return op(self, left, right) if requires_instance else op(left, right)
 
-            if kind == "ternary":
-                if target_qubits is None or len(target_qubits) != 3:
-                    raise ValueError(
-                        f"Ternary operator '{operation}' requires exactly three target qubits"
-                    )
-                if not callable(op):
-                    raise ValueError(f"Ternary operator '{operation}' is not callable")
-                operands = [self.index_of(qubit) for qubit in target_qubits]
-                return op(self, *operands) if requires_instance else op(*operands)
-
-            # kind == "callable": free-form, gets the target/control index lists.
-            if target_qubits is None:
-                raise ValueError("Callable operator requires target qubits")
-            if not callable(op):
-                raise ValueError(f"Callable operator '{operation}' is not callable")
-            targets = [self.index_of(qubit) for qubit in target_qubits]
-            controls = [self.index_of(qubit) for qubit in (control_qubits or [])]
-            return op(self, targets, controls) if requires_instance else op(targets, controls)
+            # Unsupported kinds (e.g. bracket, ternary, callable) are not part
+            # of the simulator's operator surface.
+            raise ValueError(f"Unsupported operator kind: '{kind}'")
 
         if isinstance(operation, (list, tuple)):
             gates = list(operation)
@@ -687,9 +667,6 @@ class QuantumComputer:
         """Render the recorded history as an OpenQASM 3 program."""
         return to_openqasm3(self.num_qubits, self.name, self.op_hist)
 
-from lang_systems import operators
-
-@operators.operator.callable("directed_teleport")
 def directed_teleport(q1: Qubit, q2: Qubit, q3: Qubit) -> None:
     """Apply the directed teleportation gate to three distinct qubits."""
     qc = q1.computer

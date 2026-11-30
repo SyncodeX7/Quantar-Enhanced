@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "Quantar"
-description = "A Python superset for easy quantum computing, operator creation and physics simulations."
+description = "A Python toolkit for quantum computing and physics simulations with binary/unary and built-in gate operators."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
@@ -27,7 +27,8 @@ dependencies = [
     "pegen>=0.3.0",
     "pyinstaller",
     "typer>=0.29.3",
-    "rich"
+    "rich",
+    "mypy>=1.14"
 ]
 
 [project.urls]
@@ -44,6 +45,7 @@ backends = [
 ]
 optimization = ["scipy"]
 lsp = ["pygls>=2.1,<3", "lsprotocol"]
+dev = ["mkdocs-material"]
 
 [tool.hatch.version]
 path = "src/lang_systems/__init__.py"
@@ -63,6 +65,7 @@ include = [
     "/pyproject.toml",
     "/hatch_build.py",
     "/version_sync.py",
+    "/pre_release.py",
     "/rust",
     "/src/quantar",
     "/src/quantum",

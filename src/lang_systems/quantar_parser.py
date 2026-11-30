@@ -7182,21 +7182,30 @@ class GeneratedParser(Parser):
 
     @memoize_left_rec
     def quantum_expr(self) -> Optional[Any]:
-        # quantum_expr: quantum_expr quantum_operator bitwise_or | quantum_bracket | bitwise_or
+        # quantum_expr: quantum_expr quantum_binary_operator bitwise_or | quantum_expr quantum_postfix_operator | quantum_prefix_operator quantum_expr | bitwise_or
         mark = self._mark()
         if (
             (a := self.quantum_expr())
             and
-            (quantum_operator := self.quantum_operator())
+            (quantum_binary_operator := self.quantum_binary_operator())
             and
             (b := self.bitwise_or())
         ):
-            return [a, quantum_operator, b];
+            return [a, quantum_binary_operator, b];
         self._reset(mark)
         if (
-            (quantum_bracket := self.quantum_bracket())
+            (a := self.quantum_expr())
+            and
+            (quantum_postfix_operator := self.quantum_postfix_operator())
         ):
-            return quantum_bracket;
+            return [a, quantum_postfix_operator];
+        self._reset(mark)
+        if (
+            (quantum_prefix_operator := self.quantum_prefix_operator())
+            and
+            (a := self.quantum_expr())
+        ):
+            return [quantum_prefix_operator, a];
         self._reset(mark)
         if (
             (bitwise_or := self.bitwise_or())
@@ -7206,8 +7215,8 @@ class GeneratedParser(Parser):
         return None;
 
     @memoize
-    def quantum_operator(self) -> Optional[Any]:
-        # quantum_operator: QUANTUM_OP | QUANTUM_NAME
+    def quantum_binary_operator(self) -> Optional[Any]:
+        # quantum_binary_operator: QUANTUM_OP | QUANTUM_NAME
         mark = self._mark()
         if (
             (QUANTUM_OP := self.QUANTUM_OP())
@@ -7222,24 +7231,34 @@ class GeneratedParser(Parser):
         return None;
 
     @memoize
-    def quantum_bracket(self) -> Optional[Any]:
-        # quantum_bracket: QUANTUM_BRACKET
+    def quantum_prefix_operator(self) -> Optional[Any]:
+        # quantum_prefix_operator: QUANTUM_PREFIX | QUANTUM_PREFIX_NAME
         mark = self._mark()
         if (
-            (QUANTUM_BRACKET := self.QUANTUM_BRACKET())
+            (QUANTUM_PREFIX := self.QUANTUM_PREFIX())
         ):
-            return QUANTUM_BRACKET;
+            return QUANTUM_PREFIX;
+        self._reset(mark)
+        if (
+            (QUANTUM_PREFIX_NAME := self.QUANTUM_PREFIX_NAME())
+        ):
+            return QUANTUM_PREFIX_NAME;
         self._reset(mark)
         return None;
 
     @memoize
-    def string_rule(self) -> Optional[Any]:
-        # string_rule: STRING
+    def quantum_postfix_operator(self) -> Optional[Any]:
+        # quantum_postfix_operator: QUANTUM_POSTFIX | QUANTUM_POSTFIX_NAME
         mark = self._mark()
         if (
-            (s := self.string())
+            (QUANTUM_POSTFIX := self.QUANTUM_POSTFIX())
         ):
-            return s;
+            return QUANTUM_POSTFIX;
+        self._reset(mark)
+        if (
+            (QUANTUM_POSTFIX_NAME := self.QUANTUM_POSTFIX_NAME())
+        ):
+            return QUANTUM_POSTFIX_NAME;
         self._reset(mark)
         return None;
 
@@ -7256,6 +7275,17 @@ class GeneratedParser(Parser):
             (t := self.fstring_middle())
         ):
             return t;
+        self._reset(mark)
+        return None;
+
+    @memoize
+    def string_rule(self) -> Optional[Any]:
+        # string_rule: STRING
+        mark = self._mark()
+        if (
+            (s := self.string())
+        ):
+            return s;
         self._reset(mark)
         return None;
 

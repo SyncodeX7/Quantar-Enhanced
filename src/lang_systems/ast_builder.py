@@ -1,9 +1,10 @@
 ﻿"""Build a Python AST for Quantar source.
 
-Quantar adds a handful of infix operators to Python's syntax.  Reimplementing
-CPython's grammar would be wasteful, so this module takes the opposite route:
+Quantar adds a handful of binary and unary operators to Python's syntax.
+Reimplementing CPython's grammar would be wasteful, so this module takes the
+opposite route:
 
-1. recursively find custom infix expressions in the pegen parse tree;
+1. recursively find custom operator expressions in the pegen parse tree;
 2. replace each one with a unique sentinel call;
 3. hand the resulting text to :func:`ast.parse`;
 4. replace the sentinel calls with :class:`QuantumOp` nodes.
@@ -23,7 +24,7 @@ from types import CodeType
 from typing import Sequence
 from uuid import uuid4
 
-from lang_systems.operators import BUILTIN_OPERATOR_KINDS, get_known_operator_kind
+from lang_systems.operators import get_operator_syntax_kind
 from lang_systems.quantar import parse
 from lang_systems.quantar_tokens import tokenize_source
 
@@ -128,28 +129,49 @@ def _last_token(node) -> tokenize.TokenInfo | None:
     return None
 
 
-def _bracket_operator(node) -> tokenize.TokenInfo | None:
-    """Return the token if `node` is a bracket-delimited operator expression."""
-    if isinstance(node, tokenize.TokenInfo):
-        if getattr(node, "_quantar_bracket", False):
-            return node
+@dataclass
+class _CustomExpression:
+    """A parsed binary or unary operator expression."""
+
+    operator: tokenize.TokenInfo
+    operands: list
+    kind: str
+
+
+def _operator_token(value) -> tokenize.TokenInfo | None:
+    if not isinstance(value, tokenize.TokenInfo):
+        return None
+    if value.type not in (token.OP, token.NAME, token.ERRORTOKEN):
+        return None
+    if get_operator_syntax_kind(value.string) is None:
+        return None
+    return value
+
+
+def _custom_expression(node) -> _CustomExpression | None:
+    """Return the operator and operands when `node` is a custom expression."""
+    if not isinstance(node, list):
+        return None
+
+    if len(node) == 3:
+        middle = _operator_token(node[1])
+        if middle is not None:
+            kind = get_operator_syntax_kind(middle.string)
+            if kind == "binary" and node[0] is not None and node[2] is not None:
+                return _CustomExpression(middle, [node[0], node[2]], "binary")
+
+    if len(node) == 2:
+        first, second = node
+        prefix = _operator_token(first)
+        if prefix is not None and get_operator_syntax_kind(prefix.string) == "unary_pre":
+            if second is not None:
+                return _CustomExpression(prefix, [second], "unary_pre")
+        postfix = _operator_token(second)
+        if postfix is not None and get_operator_syntax_kind(postfix.string) == "unary_post":
+            if first is not None:
+                return _CustomExpression(postfix, [first], "unary_post")
+
     return None
-
-
-def _custom_operator(node) -> tokenize.TokenInfo | None:
-    """Return the operator token if `node` is a custom binary expression."""
-    if not isinstance(node, list) or len(node) != 3:
-        return None
-    left, middle, right = node
-    if not isinstance(middle, tokenize.TokenInfo):
-        return None
-    if middle.type not in (token.OP, token.NAME):
-        return None
-    if get_known_operator_kind(middle.string) is None:
-        return None
-    if left is None or right is None:
-        return None
-    return middle
 
 
 def _direct_custom_nodes(node) -> list:
@@ -157,7 +179,7 @@ def _direct_custom_nodes(node) -> list:
     found = []
 
     def visit(value):
-        if _custom_operator(value) is not None or _bracket_operator(value) is not None:
+        if _custom_expression(value) is not None:
             found.append(value)
             return
         if isinstance(value, list):
@@ -192,89 +214,53 @@ def _join_rendered(pieces: Sequence[_Rendered]) -> _Rendered:
     )
 
 
-class _SubSource(_Source):
-    """A source view for an operand slice, mapped back to original offsets."""
-
-    def __init__(self, text: str, base_offset: int):
-        super().__init__(text)
-        self.base_offset = base_offset
-
-    def _local_offset(self, position: tuple[int, int]) -> int:
-        return super().offset(position)
-
-    def offset(self, position: tuple[int, int]) -> int:
-        return self.base_offset + self._local_offset(position)
-
-    def slice(self, start: tuple[int, int], end: tuple[int, int]) -> str:
-        return self.text[self._local_offset(start):self._local_offset(end)]
-
-
-def _render_operand(
-    span: tuple[tuple[int, int], tuple[int, int]],
-    source: _Source,
-    rewrites: list[_Rewrite],
-) -> _Rendered:
-    text = source.slice(*span)
-    if not text.strip():
-        return _render_piece(text, source.offset(span[0]))
-    view = _SubSource(text, source.offset(span[0]))
-    try:
-        operand_tree = parse(text)
-    except (SyntaxError, tokenize.TokenError):
-        return _render_piece(text, source.offset(span[0]))
-    return _render(operand_tree, view, rewrites)
-
-
-def _render_bracket(node: tokenize.TokenInfo, source: _Source, rewrites: list[_Rewrite]) -> _Rendered:
-    pattern = getattr(node, "_quantar_pattern", node.string)
-    slots = getattr(node, "_quantar_slots", ())
-    kind = get_known_operator_kind(pattern) or "bracket"
-    first, last = node.start, node.end
-    name = f"{_SENTINEL_PREFIX}{uuid4().hex}{_SENTINEL_SUFFIX}"
-    rewrites.append(_Rewrite(name, pattern, kind, first, last))
-
-    pieces = [
-        _render_piece(f"{name}(", source.offset(first)),
-        _render_piece(f"{pattern!r}, ", source.offset(first)),
-    ]
-    for index, slot in enumerate(slots):
-        if index:
-            pieces.append(_render_piece(", ", source.offset(slot[0])))
-        pieces.append(_render_piece("(", source.offset(slot[0])))
-        pieces.append(_render_operand(slot, source, rewrites))
-        pieces.append(_render_piece(")", source.offset(slot[1])))
-    pieces.append(_render_piece(")", source.offset(last)))
-    return _join_rendered(pieces)
-
-
 def _render(node, source: _Source, rewrites: list[_Rewrite]) -> _Rendered:
-    bracket = _bracket_operator(node)
-    if bracket is not None:
-        return _render_bracket(bracket, source, rewrites)
-    operator = _custom_operator(node)
-    if operator is not None:
-        left, _, right = node
+    expression = _custom_expression(node)
+    if expression is not None:
         first = _first_token(node)
         last = _last_token(node)
         if first is None or last is None:
             return _render_piece(_node_text(node, source), source.offset(first.start if first else (1, 0)))
 
         name = f"{_SENTINEL_PREFIX}{uuid4().hex}{_SENTINEL_SUFFIX}"
-        # The kind describes the syntax (``a <-> b`` is binary), not the
-        # runtime implementation, which may be a matrix or a callable.
-        kind = BUILTIN_OPERATOR_KINDS.get(operator.string, "binary")
-        rewrites.append(_Rewrite(name, operator.string, kind, first.start, last.end))
+        # The kind describes the source form, not the runtime implementation.
+        rewrites.append(
+            _Rewrite(name, expression.operator.string, expression.kind, first.start, last.end)
+        )
 
-        left_part = _render(left, source, rewrites)
-        right_part = _render(right, source, rewrites)
-        return _join_rendered([
+        pieces = [
             _render_piece(f"{name}(", source.offset(first.start)),
-            _render_piece(f"{operator.string!r}, (", source.offset(operator.start)),
-            left_part,
-            _render_piece("), (", source.offset(operator.end)),
-            right_part,
-            _render_piece("))", source.offset(last.end)),
-        ])
+            _render_piece(
+                f"{expression.operator.string!r}, ",
+                source.offset(expression.operator.start),
+            ),
+        ]
+        for index, operand in enumerate(expression.operands):
+            if index:
+                pieces.append(
+                    _render_piece(", ", source.offset(expression.operator.end))
+                )
+            operand_first = _first_token(operand)
+            operand_last = _last_token(operand)
+            pieces.append(
+                _render_piece(
+                    "(",
+                    source.offset(
+                        operand_first.start if operand_first is not None else expression.operator.start
+                    ),
+                )
+            )
+            pieces.append(_render(operand, source, rewrites))
+            pieces.append(
+                _render_piece(
+                    ")",
+                    source.offset(
+                        operand_last.end if operand_last is not None else expression.operator.end
+                    ),
+                )
+            )
+        pieces.append(_render_piece(")", source.offset(last.end)))
+        return _join_rendered(pieces)
 
     if isinstance(node, tokenize.TokenInfo):
         return _render_piece(node.string, source.offset(node.start))
@@ -305,13 +291,12 @@ def _render(node, source: _Source, rewrites: list[_Rewrite]) -> _Rendered:
 
 
 def python_compatible_source(source: str) -> str:
-    """Replace Quantar infix operators with Python comparisons, preserving positions.
+    """Replace Quantar operators with Python syntax, preserving positions.
 
-    This is a lightweight mirror for external Python language servers. Each
-    Quantar operator is replaced with ``==`` (or ``<`` for single-character
-    operators) and padding spaces of equal UTF-16 width, so lines and editor
-    columns remain aligned. A comparison binds at the same level as Quantar's
-    custom operators, so ``a <-> b | c and d`` keeps its original grouping.
+    This is a lightweight mirror for external Python language servers. Binary
+    operators become ``==`` (or ``<`` for single-character operators); prefix
+    operators become ``-`` and postfix operators become spaces. Padding keeps
+    lines and editor columns aligned.
     """
     try:
         parsed = parse(source)
@@ -322,18 +307,14 @@ def python_compatible_source(source: str) -> str:
             return source
         return source
 
-    operators: list[tuple[tokenize.TokenInfo, bool]] = []
+    operators: list[tuple[tokenize.TokenInfo, str]] = []
 
     def collect(node) -> None:
-        bracket = _bracket_operator(node)
-        if bracket is not None:
-            operators.append((bracket, True))
-            return
-        operator = _custom_operator(node)
-        if operator is not None:
-            operators.append((operator, False))
-            collect(node[0])
-            collect(node[2])
+        expression = _custom_expression(node)
+        if expression is not None:
+            operators.append((expression.operator, expression.kind))
+            for operand in expression.operands:
+                collect(operand)
         elif isinstance(node, list):
             for item in node:
                 collect(item)
@@ -345,30 +326,16 @@ def python_compatible_source(source: str) -> str:
     source_map = _Source(source)
     rewritten = source
     replacements = []
-    for operator, whole_expression in operators:
+    for operator, kind in operators:
         start = source_map.offset(operator.start)
         end = source_map.offset(operator.end)
-        if whole_expression:
-            original = source_map.slice(operator.start, operator.end)
-            filler = list(original)
-            width = sum(character not in "\r\n" for character in original)
-            if width >= 4:
-                replacement = "None"
-            elif width == 3:
-                replacement = "..."
-            elif width == 2:
-                replacement = "[]"
-            else:
-                replacement = "0"
-            for index, character in enumerate(filler):
-                if character in "\r\n":
-                    continue
-                filler[index] = replacement[index] if index < len(replacement) else " "
-            replacements.append((start, end, "".join(filler)))
-            continue
-        utf16_width = len(operator.string.encode("utf-16-le")) // 2
-        if utf16_width >= 2:
-            replacement = "==" + (" " * (utf16_width - 2))
+        width = max(1, len(operator.string.encode("utf-16-le")) // 2)
+        if kind == "unary_pre":
+            replacement = "-" + (" " * (width - 1))
+        elif kind == "unary_post":
+            replacement = " " * width
+        elif width >= 2:
+            replacement = "==" + (" " * (width - 2))
         else:
             replacement = "<"
         replacements.append((start, end, replacement))
@@ -506,7 +473,7 @@ def lower_ast(tree: ast.AST) -> ast.AST:
 
 def compile_ast(tree: ast.AST, filename: str = "<quantar>", mode: str = "exec") -> CodeType:
     """Compile an AST produced by :func:`parse_ast`."""
-    return compile(lower_ast(tree), filename, mode) #type: ignore
+    return compile(lower_ast(tree), filename, mode, dont_inherit=True) #type: ignore
 
 
 def tokenize_ast(source: str):

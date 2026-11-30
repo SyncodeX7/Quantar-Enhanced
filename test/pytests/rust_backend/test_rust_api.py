@@ -131,6 +131,40 @@ class ApplyTests(unittest.TestCase):
         assert_close(self, self.rust.state_vector, self.python.state_vector, "uncompute")
 
 
+class OperatorRegistryTests(unittest.TestCase):
+    def test_binary_and_unary_registry_parity(self) -> None:
+        python, rust = PyQC(2), rk.QuantumComputer(2)
+        for qc in (python, rust):
+            flip = lambda computer, target: computer.apply(gm.px_MAT(), [target])
+            flip._kind = "unary_pre"  #type: ignore[attr-defined]
+            flip._requires_instance = True  #type: ignore[attr-defined]
+            qc.register_operator("flip", flip)
+
+            pair_swap = lambda computer, left, right: computer.apply(gm.swap_MAT(), [left, right])
+            pair_swap._kind = "binary"  #type: ignore[attr-defined]
+            pair_swap._requires_instance = True  #type: ignore[attr-defined]
+            qc.register_operator("pair_swap", pair_swap)
+
+            self.assertEqual(qc.list_operators(), ["flip", "pair_swap"])
+            self.assertTrue(callable(qc.get_operator("flip")))
+            self.assertIsInstance(qc._custom_operators, dict)
+
+        for qc in (python, rust):
+            qc.apply("flip", [qc[0]])
+            qc.apply("pair_swap", [qc[0], qc[1]])
+        assert_close(self, rust.state_vector, python.state_vector, "registry operators")
+        self.assertEqual(len(rust.op_hist), len(python.op_hist))
+
+    def test_builtin_gate_operators_registered(self) -> None:
+        from lang_systems import operators
+
+        for name in (
+            "h", "~[x]", "~[y]", "~[z]", "idm", "s", "sdg", "t", "tdg",
+            "<->", "<-i->", "<-s->",
+        ):
+            self.assertIsNotNone(operators.get_global_operator(name)[0], name)
+
+
 class AlgorithmTests(unittest.TestCase):
     def test_qft_roundtrip(self) -> None:
         for n in (2, 3, 4):

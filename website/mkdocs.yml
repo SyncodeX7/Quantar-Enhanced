@@ -1,0 +1,41 @@
+site_name: Quantar
+site_url: https://quantar-lang.dev
+site_description: A Python toolkit for quantum computing and physics simulations with binary/unary and built-in gate operators.
+repo_url: https://github.com
+repo_name: systemic-speed/Quantar
+
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: deep purple
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - scheme: default
+      primary: deep purple
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Syntax: syntax.md
+  - Standard Library: stl.md
+  - Releases: releases.md
+  - AI Notice: ai-notice.md

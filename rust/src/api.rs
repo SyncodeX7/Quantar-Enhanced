@@ -683,12 +683,10 @@ fn qft_impl(
 }
 
 fn sample_impl(
-    py: Python<'_>,
-    slf: PyRefMut<'_, QuantumComputer>,
-    circuit_func: &Bound<'_, PyAny>,
-    num_samples: isize,
-    kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<Py<PyDict>> {
+    py: Python<'_>, slf: PyRefMut<'_, QuantumComputer>, circuit_func: &Bound<'_, PyAny>,
+    num_samples: isize, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Py<PyDict>> 
+    
+    {
     if num_samples <= 0 {
         return Err(PyValueError::new_err(
             "Number of samples must be a positive integer.",
@@ -839,12 +837,6 @@ fn apply_named_operator(
         |value: usize| -> PyResult<Py<PyAny>> { Ok(value.into_pyobject(py)?.into_any().unbind()) };
 
     match kind.as_str() {
-        "nullary" => {
-            if bound.is_callable() {
-                let _ = call(Vec::new())?;
-            }
-            Ok(())
-        }
         "matrix" => {
             let matrix = if bound.is_callable() {
                 call(Vec::new())?
@@ -905,42 +897,8 @@ fn apply_named_operator(
             let _ = call(args)?;
             Ok(())
         }
-        "ternary" => {
-            let Some(targets) = target_qubits else {
-                return Err(PyValueError::new_err(
-                    "Ternary operator requires exactly three target qubits",
-                ));
-            };
-            if targets.len() != 3 {
-                return Err(PyValueError::new_err(
-                    "Ternary operator requires exactly three target qubits",
-                ));
-            }
-            let indices = resolve(py, &me.bind(py).borrow(), &targets)?;
-            let args = indices
-                .into_iter()
-                .map(index_arg)
-                .collect::<PyResult<Vec<_>>>()?;
-            let _ = call(args)?;
-            Ok(())
-        }
-        _ => {
-            let Some(targets) = target_qubits else {
-                return Err(PyValueError::new_err(
-                    "Callable operator requires target qubits",
-                ));
-            };
-            let target_indices = resolve(py, &me.bind(py).borrow(), &targets)?;
-            let control_indices = resolve(
-                py,
-                &me.bind(py).borrow(),
-                &control_qubits.unwrap_or_default(),
-            )?;
-            let _ = call(vec![
-                target_indices.into_pyobject(py)?.into_any().unbind(),
-                control_indices.into_pyobject(py)?.into_any().unbind(),
-            ])?;
-            Ok(())
-        }
+        _ => Err(PyValueError::new_err(format!(
+            "Unsupported operator kind: '{kind}'"
+        ))),
     }
 }

@@ -6,6 +6,10 @@
       "match": "<-i->|<-s->|<->|~\\[[A-Za-z_][A-Za-z0-9_]*\\]"
     },
     {
+      "name": "keyword.operator.quantar",
+      "match": "<~[A-Za-z_][A-Za-z0-9_]*~>|<~>|\\|>|†|⊗|⊙|∘|⋄|><"
+    },
+    {
       "include": "source.python"
     }
   ]
