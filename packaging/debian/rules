@@ -1,0 +1,6 @@
+#!/usr/bin/make -f
+%:
+	dh $@ --with python3
+
+override_dh_auto_install:
+	python3 -m pip install --no-deps --root=debian/python3-quantar-enhanced --prefix=/usr .

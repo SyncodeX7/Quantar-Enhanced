@@ -1,0 +1,29 @@
+pkgname=python-quantar-enhanced
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Quantum computing + physics toolkit and compiled Quantar language with Rust kernels"
+arch=('x86_64' 'aarch64')
+url="https://github.com/SyncodeX7/Quantar-Enhanced"
+license=('Apache-2.0')
+depends=('python' 'python-numpy')
+optdepends=('python-numba: faster Python fallback'
+            'python-scipy: COBYLA optimization'
+            'python-openqasm3: OpenQASM 3 parsing'
+            'python-typer: qtr CLI'
+            'python-rich: qtr CLI formatting'
+            'python-pegen: grammar generation'
+            'python-mypy: qtr check'
+            'pyinstaller: qtr compile standalone binaries'
+            'rust: rebuild the Rust extension')
+source=("https://pypi.org/packages/source/q/quantar-enhanced/quantar_enhanced-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/quantar_enhanced-$pkgver"
+    python -m pip install --no-deps --no-build-isolation --root="$srcdir/stage" --prefix=/usr . || \
+        python -m pip install --no-deps --root="$srcdir/stage" --prefix=/usr .
+}
+
+package() {
+    cp -a "$srcdir/stage/." "$pkgdir/"
+}
