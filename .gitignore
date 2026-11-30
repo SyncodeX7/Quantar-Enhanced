@@ -226,3 +226,8 @@ __marimo__/
 
 # Temporary Python documents used by Quantar/Pylance integration
 **/.quantar-pylance-mirrors/
+__pycache__/
+*.pyc
+dist/
+.qtb
+target/

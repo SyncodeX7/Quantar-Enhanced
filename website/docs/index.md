@@ -1,9 +1,5 @@
 # Welcome to Quantar
 
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](./ai-notice.md).
-
 **Quantar** (`qtr` for short) is a Python toolkit for quantum computing and scientific workflows. Because it builds directly on Python, all your existing Python code works out of the box (thank god i didn't have to implement that world class syntax, all hail f-strings) — upgraded with native quantum primitives, physics helpers, and a cargo-style CLI.
 
 ## Core Features
@@ -80,5 +76,4 @@ qtr compile path/to/hello.qtr path/to/hello.py
 - [Standard Library](./stl.md): which imports provide the simulator,
   algorithms, and physics helpers.
 - [Releases](./releases.md): version policy and what changed between releases.
-- [AI Notice](./ai-notice.md): how these docs are authored and maintained.
 

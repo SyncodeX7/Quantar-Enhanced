@@ -1,9 +1,5 @@
 # Quantar Language Support
 
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](../website/docs/ai-notice.md).
-
 VS Code support for Quantar's `.qtr` and `.quantar` files.
 
 ## Features

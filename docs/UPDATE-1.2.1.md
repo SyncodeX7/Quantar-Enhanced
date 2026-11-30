@@ -1,9 +1,5 @@
 # Quantar 1.2.1 — what's new
 
-> **AI-assisted docs.** Parts of this release note may have been drafted or
-> edited with AI assistance. The project creator reviews and maintains the final
-> text; see [the AI notice](../website/docs/ai-notice.md).
-
 Released 24 November 2026. [Install it from PyPI](https://pypi.org/project/Quantar/1.2.1/) or read the [API guide](API.md).
 
 Quantar is a Python superset for quantum computing and physics simulation. Version 1.2.1 is a polish release: results are easier to reproduce, imports are simpler, installs are quieter, and the optional compiled accelerator works on more Python versions.

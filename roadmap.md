@@ -1,9 +1,5 @@
 # Quantar roadmap
 
-> **AI-assisted docs.** Parts of this roadmap were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](website/docs/ai-notice.md).
-
 This is the working plan for Quantar after the `1.2.1` release. It is intentionally
 practical: each item describes what should change, why it matters, and roughly how
 large it is.

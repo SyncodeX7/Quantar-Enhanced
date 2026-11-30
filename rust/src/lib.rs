@@ -20,6 +20,9 @@ mod gate;
 mod gates;
 mod loader;
 mod ops;
+mod qasm;
+mod ibm;
+mod optimize;
 mod physics;
 mod seed;
 mod value;
@@ -726,5 +729,147 @@ fn quantar_kernels(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<api::SuppressHistory>()?;
     seed::register(m)?;
     physics::register(m)?;
+    m.add_function(wrap_pyfunction!(run_bytecode, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_bytecode, m)?)?;
+    m.add_function(wrap_pyfunction!(qasm_export, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_token, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_submit_sampler, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_job_status, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_job_results, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_list_backends, m)?)?;
+    m.add_function(wrap_pyfunction!(ibm_parse_counts, m)?)?;
     Ok(())
+}
+
+#[pyfunction]
+fn run_bytecode(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<()> {
+    let text = if let Ok(text) = data.extract::<String>() {
+        text
+    } else if let Ok(bytes) = data.extract::<Vec<u8>>() {
+        loader::decode_container(&bytes).map_err(PyRuntimeError::new_err)?
+    } else {
+        return Err(PyTypeError::new_err(
+            "run_bytecode expects bytecode text or bytes",
+        ));
+    };
+    let module = loader::load_module_from_json(&text).map_err(PyRuntimeError::new_err)?;
+    let mut machine = vm::Vm::new(py, &module);
+    machine.run(module)?;
+    Ok(())
+}
+
+#[pyfunction]
+fn validate_bytecode(data: &Bound<'_, PyAny>) -> PyResult<String> {
+    let text = if let Ok(text) = data.extract::<String>() {
+        text
+    } else if let Ok(bytes) = data.extract::<Vec<u8>>() {
+        loader::decode_container(&bytes).map_err(PyRuntimeError::new_err)?
+    } else {
+        return Err(PyTypeError::new_err(
+            "validate_bytecode expects bytecode text or bytes",
+        ));
+    };
+    let module = loader::load_module_from_json(&text).map_err(PyRuntimeError::new_err)?;
+    Ok(module.name)
+}
+
+#[pyfunction]
+fn ibm_token(api_key: &str, token_url: Option<&str>) -> PyResult<String> {
+    let config = ibm::IbmConfig {
+        api_key: api_key.to_string(),
+        base_url: String::new(),
+        service_crn: None,
+        token_url: token_url.unwrap_or("https://iam.cloud.ibm.com/identity/token").to_string(),
+        timeout_seconds: 120,
+    };
+    ibm::exchange_token(&config).map_err(PyRuntimeError::new_err)
+}
+
+#[pyfunction]
+fn ibm_submit_sampler(
+    api_key: &str,
+    base_url: &str,
+    service_crn: Option<String>,
+    backend: &str,
+    qasm: &str,
+    shots: u32,
+) -> PyResult<String> {
+    let config = ibm::IbmConfig {
+        api_key: api_key.to_string(),
+        base_url: base_url.to_string(),
+        service_crn,
+        token_url: "https://iam.cloud.ibm.com/identity/token".to_string(),
+        timeout_seconds: 120,
+    };
+    ibm::submit_sampler(&config, backend, qasm, shots).map_err(PyRuntimeError::new_err)
+}
+
+#[pyfunction]
+fn ibm_job_status(
+    api_key: &str,
+    base_url: &str,
+    service_crn: Option<String>,
+    job_id: &str,
+) -> PyResult<String> {
+    let config = ibm::IbmConfig {
+        api_key: api_key.to_string(),
+        base_url: base_url.to_string(),
+        service_crn,
+        token_url: "https://iam.cloud.ibm.com/identity/token".to_string(),
+        timeout_seconds: 120,
+    };
+    let value = ibm::job_status(&config, job_id).map_err(PyRuntimeError::new_err)?;
+    Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()))
+}
+
+#[pyfunction]
+fn ibm_job_results(
+    api_key: &str,
+    base_url: &str,
+    service_crn: Option<String>,
+    job_id: &str,
+) -> PyResult<String> {
+    let config = ibm::IbmConfig {
+        api_key: api_key.to_string(),
+        base_url: base_url.to_string(),
+        service_crn,
+        token_url: "https://iam.cloud.ibm.com/identity/token".to_string(),
+        timeout_seconds: 120,
+    };
+    let value = ibm::job_results(&config, job_id).map_err(PyRuntimeError::new_err)?;
+    Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()))
+}
+
+#[pyfunction]
+fn ibm_list_backends(
+    api_key: &str,
+    base_url: &str,
+    service_crn: Option<String>,
+) -> PyResult<String> {
+    let config = ibm::IbmConfig {
+        api_key: api_key.to_string(),
+        base_url: base_url.to_string(),
+        service_crn,
+        token_url: "https://iam.cloud.ibm.com/identity/token".to_string(),
+        timeout_seconds: 120,
+    };
+    let value = ibm::list_backends(&config).map_err(PyRuntimeError::new_err)?;
+    Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()))
+}
+
+#[pyfunction]
+fn ibm_parse_counts(results_json: &str, shots: u32) -> PyResult<Vec<(String, u32)>> {
+    let value: serde_json::Value =
+        serde_json::from_str(results_json).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(ibm::parse_counts(&value, shots))
+}
+
+#[pyfunction]
+fn qasm_export(num_qubits: usize, circuit_name: &str, gates_json: &str) -> PyResult<String> {
+    qasm::to_openqasm3(num_qubits, circuit_name, gates_json).map_err(PyRuntimeError::new_err)
+}
+
+#[pyfunction]
+fn container_from_json(text: &str) -> PyResult<Vec<u8>> {
+    Ok(loader::encode_container(text))
 }

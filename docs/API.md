@@ -1,9 +1,5 @@
 # Quantar API guide
 
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](../website/docs/ai-notice.md).
-
 Version 1.3.1 (source tree and latest published release on PyPI).
 This page is the quick map of "where do I import X from?" and documents the
 public behavior that is easy to miss.

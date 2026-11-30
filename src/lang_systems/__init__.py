@@ -8,7 +8,7 @@ lazily so that importing this package does not require the generated parser
 
 import importlib
 
-__version__ = "1.3.1"
+__version__ = "2.0.0"
 
 _EXPORTS = {
     "parse": ("lang_systems.quantar", "parse"),

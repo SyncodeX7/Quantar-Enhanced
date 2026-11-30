@@ -75,8 +75,52 @@ def _gate_call(gate) -> str:
     return f"{_modifiers(name, gate)}{call}{operands};"
 
 
+def _native_to_openqasm3(num_qubits: int, circuit_name: str, gates: list) -> str | None:
+    """Render via the Rust kernels when available; return None to fall back."""
+    try:
+        from quantum import backend as quantum_backend
+
+        kernels = quantum_backend.get_backend_module()
+        exporter = getattr(kernels, "qasm_export", None)
+        if exporter is None:
+            return None
+    except Exception:
+        return None
+
+    import json
+
+    payload = []
+    for gate in gates:
+        matrix = np.asarray(gate.matrix, dtype=complex)
+        flat_matrix = None
+        if matrix.shape == (2, 2):
+            flat_matrix = [
+                float(matrix[0, 0].real), float(matrix[0, 0].imag),
+                float(matrix[0, 1].real), float(matrix[0, 1].imag),
+                float(matrix[1, 0].real), float(matrix[1, 0].imag),
+                float(matrix[1, 1].real), float(matrix[1, 1].imag),
+            ]
+        payload.append(
+            {
+                "name": gate.name if gate.name is not None else gm.named_gate(matrix),
+                "controls": list(gate.controls),
+                "targets": list(gate.targets),
+                "params": [float(value) if isinstance(value, (int, float)) else str(value) for value in gate.params],
+                "inverted": bool(gate.inverted),
+                "matrix": flat_matrix,
+            }
+        )
+    try:
+        return exporter(num_qubits, circuit_name, json.dumps(payload))
+    except Exception:
+        return None
+
+
 def to_openqasm3(num_qubits: int, circuit_name: str, gates: list) -> str:
     """Render gates (recorded by QuantumComputer.op_hist) as an OpenQASM 3 program."""
+    native = _native_to_openqasm3(num_qubits, circuit_name, gates)
+    if native is not None:
+        return native
     body = [_gate_call(gate) for gate in gates]
     header = [
         "OPENQASM 3.0;",

@@ -1,7 +1,3 @@
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](./ai-notice.md).
-
 # Quickstart
 
 Quantar files end in `.qtr`. They are Python files that went to quantum camp and

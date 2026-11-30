@@ -3,7 +3,7 @@ requires = ["hatchling", "pegen>=0.3.0", "hatch-maturin-build", "maturin>=1.14,<
 build-backend = "hatchling.build"
 
 [project]
-name = "Quantar"
+name = "quantar-enhanced"
 description = "A Python toolkit for quantum computing and physics simulations with binary/unary and built-in gate operators."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -32,9 +32,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/systemic-speed/Quantar"
-Repository = "https://github.com/systemic-speed/Quantar"
-Issues = "https://github.com/systemic-speed/Quantar/issues"
+Homepage = "https://github.com/SyncodeX7/Quantar-Enhanced"
+Repository = "https://github.com/SyncodeX7/Quantar-Enhanced"
+Issues = "https://github.com/SyncodeX7/Quantar-Enhanced/issues"
 
 [project.optional-dependencies]
 backends = [

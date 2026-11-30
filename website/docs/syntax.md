@@ -1,7 +1,3 @@
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](./ai-notice.md).
-
 # Syntax
 
 `.qtr` files are Python source plus a small operator overlay. Quantar supplies

@@ -1,7 +1,3 @@
-> **AI-assisted docs.** Parts of this page were drafted or edited with AI
-> assistance. The project creator reviews and maintains the final text; see
-> [the AI notice](./ai-notice.md).
-
 # Standard Library
 
 Quantar's standard library is split into a few deliberately boring-named boxes:

@@ -68,6 +68,20 @@ def __getattr__(name):
     """Resolve backend-dependent classes on every access so switches take effect."""
     if name in _BACKEND_EXPORTS:
         return backend.backend_export(name)
+    if name == "IBMBackend":
+        from quantum.ibm import IBMBackend
+
+        return IBMBackend
+    if name == "quantar_kernels":
+        import importlib
+        import sys
+
+        if "quantum.quantar_kernels" in sys.modules:
+            return sys.modules["quantum.quantar_kernels"]
+        try:
+            return importlib.import_module("quantum.quantar_kernels")
+        except ImportError:
+            return backend.get_backend_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

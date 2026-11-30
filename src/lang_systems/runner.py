@@ -23,7 +23,7 @@ from .to_bin import RUST_PRELUDE, make_bin_for_file, rust_extension_status
 INTERNAL_RUNNER_FILE = Path(__file__).resolve()
 INTERNAL_PACKAGE_DIR = INTERNAL_RUNNER_FILE.parent.parent.resolve()
 
-_SOURCE_SUFFIXES = {".qtr", ".py"}
+_SOURCE_SUFFIXES = {".qtr", ".py", ".qtb"}
 _PYTHON_TARGETS = {"py", "python"}
 _BINARY_TARGETS = {"bin", "binary"}
 _COMPILE_TARGETS = _PYTHON_TARGETS | _BINARY_TARGETS
@@ -31,10 +31,10 @@ _PYINSTALLER_MODES = ("onefile", "standalone")
 _DEFAULT_BINARY_DIR = "./quantar_compile/bins"
 _DEFAULT_PY_DIR = "./quantar_compile/py"
 
-_COMMAND_NAMES = frozenset({"run", "r", "compile", "c", "comp", "check", "new", "init", "lower"})
+_COMMAND_NAMES = frozenset({"run", "r", "compile", "c", "comp", "check", "new", "init", "lower", "build", "b"})
 _GLOBAL_OPTIONS = frozenset({"-h", "--help", "--install-completion", "--show-completion"})
 _RESERVED_ARGV = _COMMAND_NAMES | _GLOBAL_OPTIONS
-_VALUE_OPTIONS = frozenset({"--compile-to", "-c", "--mode", "--jobs", "--output"})
+_VALUE_OPTIONS = frozenset({"--compile-to", "-c", "--mode", "--jobs", "--output", "-o"})
 
 _APPLY_IMPORT = "from lang_systems.runtime import apply_quantar_operator as __quantar_apply__"
 _IMPORT_HOOK_IMPORT = "from lang_systems.imports import install_import_hook as __quantar_install_import_hook__"
@@ -57,6 +57,7 @@ _RUST = typer.Option(None, "--rust/--no-rust", help="Override [tool.quantar].rus
 _TRACEBACK = typer.Option(False, "--full-traceback", help="Show the complete traceback, including internal frames")
 
 app = typer.Typer(name="qtr", help="CLI for working with Quantar (.qtr) programs", epilog="A bare filename is shorthand for 'qtr run'; commands read [tool.quantar] defaults.", no_args_is_help=True)
+_ENABLE_NATIVE_RUST = os.environ.get("QUANTAR_NATIVE_RUST", "1") != "0"
 _FULL_TRACEBACK = False
 
 
@@ -70,7 +71,7 @@ def _validate_source(path: Path) -> None:
     if not path.is_file():
         raise FileNotFoundError(f"Quantar source file not found: {path}")
     if path.suffix not in _SOURCE_SUFFIXES:
-        raise ValueError(f"Expected a .qtr or .py file, got {path.suffix!r}")
+        raise ValueError(f"Expected a .qtr, .py or .qtb file, got {path.suffix!r}")
 
 
 def _package_for(path: Path) -> str:
@@ -227,10 +228,22 @@ def _enable_rust_backend() -> None:
     os.environ["QUANTAR_BACKEND"] = "rust"
 
 
-def qtr_runner(filename: Source, output_path: OptionalSource = None, *, rust: bool = False) -> Path:
+def qtr_runner(filename: Source, output_path: OptionalSource = None, *, rust: bool = False, native: bool = False) -> Path:
     """Run a Quantar file, or lower it to Python when ``output_path`` is given."""
     path = Path(filename)
     _validate_source(path)
+
+    if native or path.suffix == ".qtb":
+        if rust or _ENABLE_NATIVE_RUST:
+            _enable_rust_backend()
+        else:
+            from quantum import backend as quantum_backend
+
+            quantum_backend.get_backend_module()
+        from . import bytecode as native_bytecode
+
+        native_bytecode.run_file(path)
+        return path
 
     if rust:
         if output_path is not None:
@@ -353,11 +366,19 @@ def _compile_destination(output_path: OptionalSource, filename: Source, config: 
 
 
 @app.command("run")
-def cmd_run(filename: str | None = _FILENAME, rust: OptionalFlag = _RUST, full_traceback: bool = _TRACEBACK) -> None:
+def cmd_run(
+    filename: str | None = _FILENAME,
+    rust: OptionalFlag = _RUST,
+    full_traceback: bool = _TRACEBACK,
+    native: bool = typer.Option(False, "--native", help="Compile to bytecode and execute on the native Rust VM"),
+) -> None:
     """Run a Quantar file or the configured project entry point."""
     _remember_traceback(full_traceback)
     config = find_config(filename)
-    qtr_runner(_resolve_source(filename, config), rust=_rust_value(rust, config))
+    kwargs = {"rust": _rust_value(rust, config)}
+    if native:
+        kwargs["native"] = True
+    qtr_runner(_resolve_source(filename, config), **kwargs)
 
 
 @app.command("compile")
@@ -378,6 +399,23 @@ def cmd_compile(filename: str | None = _FILENAME, output_path: str | None = _OUT
         return
     artifact = qtr_compile(source, destination, mode=selected_mode, jobs=selected_jobs, rust=use_rust) #type: ignore[arg-type]
     print(f"[BINARY] Compiled to {artifact}")
+
+
+@app.command("build")
+def cmd_build(
+    filename: str | None = _FILENAME,
+    output_path: str | None = typer.Option(None, "--output", "-o", help="Where to write the .qtb bytecode"),
+    rust: OptionalFlag = _RUST,
+    full_traceback: bool = _TRACEBACK,
+) -> None:
+    """Compile a Quantar program to native .qtb bytecode."""
+    _remember_traceback(full_traceback)
+    config = find_config(filename)
+    source = _resolve_source(filename, config)
+    from . import bytecode as native_bytecode
+
+    artifact = native_bytecode.build_file(source, output_path)
+    print(f"[BUILD] Compiled to {artifact}")
 
 
 @app.command("lower")
@@ -423,6 +461,7 @@ def cmd_check(filename: str | None = _FILENAME, full_traceback: bool = _TRACEBAC
 
 run = cmd_run
 compile_cmd = cmd_compile
+build_cmd = cmd_build
 lower = cmd_lower
 new = cmd_new
 init = cmd_init
@@ -430,6 +469,7 @@ check = cmd_check
 
 app.command("r", hidden=True)(cmd_run)
 app.command("c", hidden=True)(cmd_compile)
+app.command("b", hidden=True)(cmd_build)
 app.command("comp", hidden=True)(cmd_compile)
 
 
